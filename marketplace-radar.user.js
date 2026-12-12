@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Marketplace Radar helper
 // @namespace    https://pangbom.github.io/marketplace-radar/
-// @version      1.0.0
+// @version      1.0.1
 // @description  Lets the Marketplace Radar web app search Facebook Marketplace across all of Europe with your own login, and pre-fills messages to sellers. Free, no scraping service.
 // @author       pangbom
 // @match        https://www.facebook.com/*
@@ -23,7 +23,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '1.0.0';
+  const VERSION = '1.0.1';
 
   // ---------- storage shared between the app tab and the Facebook tab ----------
   const G = (typeof GM !== 'undefined' && GM && GM.getValue) ? GM : null;
@@ -161,6 +161,16 @@
     });
     document.documentElement.setAttribute('data-frs-helper', VERSION);
     post({ type: 'bridge', version: VERSION });
+    // resume a search that was running when this page was (re)loaded
+    (async () => {
+      const id = await jget('currentJob', null);
+      if (!id || active) return;
+      const prog = await jget('prog:' + id, null);
+      if (!prog) return;
+      active = id; sentChunks = new Set();
+      post({ type: 'resume', id, total: prog.total });
+      poll();
+    })();
   }
 
   // ======================================================================

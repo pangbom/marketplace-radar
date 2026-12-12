@@ -94,12 +94,18 @@
   window.addEventListener('message', (ev) => {
     const d = ev.data; if (!d || !d.frs || d.from !== 'helper') return;
     if (d.type === 'bridge') { helper = d.version; updateHelperNote(); }
+    if (d.type === 'resume' && !job) { const saved = LS.get('activeJob', null); job = { id: d.id, steps: new Array(d.total).fill({}), deep: 0, startedAt: Date.now(), queries: saved && saved.id === d.id ? saved.queries : [], watch: saved && saved.id === d.id ? saved.watch : null }; showProgress(0, d.total, 'resuming…'); }
     if (d.type === 'progress') onProgress(d);
   });
   function hello() { window.postMessage({ frs: true, from: 'app', type: 'hello' }, '*'); }
   function updateHelperNote() {
     const n = $('#helperNote');
-    if (helper) { n.classList.add('hidden'); $('#helperStatus').textContent = 'Helper installed (v' + helper + ').'; return; }
+    if (helper) {
+      $('#helperStatus').textContent = 'Helper installed (v' + helper + ').';
+      if (helper < '1.0.1') { n.innerHTML = 'A newer helper is available. <a href="marketplace-radar.user.js">Update helper</a>, then reload this page.'; n.classList.remove('hidden'); }
+      else n.classList.add('hidden');
+      return;
+    }
     $('#helperStatus').textContent = 'Helper not detected in this browser.';
     n.innerHTML = `<b>One-time setup:</b> install the free helper so Radar can search Facebook with your own login.
       <a href="marketplace-radar.user.js">Install helper</a> —
@@ -163,6 +169,7 @@
     // remember which ids existed before this run (for "new")
     Object.keys(results).forEach((k) => seenEver.add(k));
     LS.set('seen', [...seenEver].slice(-20000));
+    LS.set('activeJob', { id, queries, watch: job.watch });
     window.postMessage({ frs: true, from: 'app', type: 'start', job: { id, steps, deep: job.deep } }, '*');
     const w = window.open('https://www.facebook.com/marketplace/#frsw=' + id, 'frs-worker');
     if (!w) toast('Allow pop-ups for this site, then press Search again', 6000);
@@ -192,7 +199,7 @@
       job.watch.forEach((wid) => { const w = watches.find((x) => x.id === wid); if (w) w.lastRun = Date.now(); });
       LS.set('watches', watches);
     }
-    job = null; $('#progress').classList.add('hidden'); render(); renderWatches();
+    job = null; LS.set('activeJob', null); $('#progress').classList.add('hidden'); render(); renderWatches();
   }
   const failedCenters = new Set();
   function ingestChunk(c) {

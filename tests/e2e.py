@@ -123,6 +123,17 @@ with sync_playwright() as pw:
     page.click('.tabs button[data-view=results]')
     page.click('[data-preset=all]'); page.check('#showCircles'); page.wait_for_timeout(500); print('all europe:', page.text_content('#centerInfo')); page.select_option('#mode','thorough'); print('thorough:', page.text_content('#centerInfo')); page.select_option('#mode','fast')
     page.screenshot(path='/tmp/shot_circles.png')
+    # reload in the middle of a search: results must still arrive
+    page.click('#clearResults'); page.click('[data-preset=none]')
+    for cc in ['SI','AT','PL']: page.click(f'.chip:has-text("{cc}")')
+    with ctx.expect_page() as p2: page.click('#goBtn')
+    page.wait_for_timeout(1500); page.reload(); page.wait_for_timeout(1000)
+    print('after reload progress visible:', page.is_visible('#progress'))
+    t0=time.time()
+    while time.time()-t0<40 and page.is_visible('#progress'): page.wait_for_timeout(500)
+    page.wait_for_timeout(1500)
+    n3=page.eval_on_selector_all('.card','e=>e.length'); print('results after mid-search reload:', n3)
+    assert n3>=4, 'resume failed'
     # mobile
     m=b.new_page(viewport={'width':390,'height':844}); m.goto('http://127.0.0.1:8765/index.html'); m.wait_for_timeout(800); m.click('[data-view=results]'); m.screenshot(path='/tmp/shot_mobile.png',full_page=False)
     print('GM keys left:', [k for k in GMSTORE if not k.startswith('job:')])
