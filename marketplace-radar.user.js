@@ -1,0 +1,368 @@
+// ==UserScript==
+// @name         Marketplace Radar helper
+// @namespace    https://pangbom.github.io/marketplace-radar/
+// @version      1.0.0
+// @description  Lets the Marketplace Radar web app search Facebook Marketplace across all of Europe with your own login, and pre-fills messages to sellers. Free, no scraping service.
+// @author       pangbom
+// @match        https://www.facebook.com/*
+// @match        https://web.facebook.com/*
+// @match        https://pangbom.github.io/marketplace-radar/*
+// @match        http://localhost/*
+// @match        http://127.0.0.1/*
+// @grant        GM.getValue
+// @grant        GM.setValue
+// @grant        GM.deleteValue
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_deleteValue
+// @run-at       document-end
+// @noframes
+// @downloadURL  https://pangbom.github.io/marketplace-radar/marketplace-radar.user.js
+// @updateURL    https://pangbom.github.io/marketplace-radar/marketplace-radar.user.js
+// ==/UserScript==
+
+(function () {
+  'use strict';
+  const VERSION = '1.0.0';
+
+  // ---------- storage shared between the app tab and the Facebook tab ----------
+  const G = (typeof GM !== 'undefined' && GM && GM.getValue) ? GM : null;
+  const store = {
+    async get(k, d) {
+      try {
+        if (G) { const v = await G.getValue(k); return v === undefined ? d : v; }
+        if (typeof GM_getValue === 'function') { const v = GM_getValue(k); return v === undefined ? d : v; }
+      } catch (e) { /* ignore */ }
+      return d;
+    },
+    async set(k, v) {
+      if (G) return G.setValue(k, v);
+      if (typeof GM_setValue === 'function') return GM_setValue(k, v);
+    },
+    async del(k) {
+      try {
+        if (G && G.deleteValue) return G.deleteValue(k);
+        if (typeof GM_deleteValue === 'function') return GM_deleteValue(k);
+      } catch (e) { /* ignore */ }
+    },
+  };
+  // values are stored as JSON strings for maximum compatibility (Safari Userscripts)
+  const jget = async (k, d) => { const v = await store.get(k, null); if (v == null) return d; try { return typeof v === 'string' ? JSON.parse(v) : v; } catch (e) { return d; } };
+  const jset = (k, v) => store.set(k, JSON.stringify(v));
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  const host = location.hostname;
+  const isFB = /(^|\.)facebook\.com$/.test(host);
+
+  // ======================================================================
+  // Parsing helpers (pure; also used by tests)
+  // ======================================================================
+  function parseListingsFromJSONText(text) {
+    let j; try { j = JSON.parse(text); } catch (e) { return []; }
+    const out = [];
+    (function walk(o) {
+      if (!o || typeof o !== 'object') return;
+      if (o.marketplace_listing_title && o.id && (o.listing_price || o.primary_listing_photo)) { out.push(normalizeListing(o)); return; }
+      for (const k in o) walk(o[k]);
+    })(j);
+    return out;
+  }
+  // some titles arrive form-encoded ("FPV+Cinewhoop+mit+DJI")
+  function cleanTitle(t) { t = String(t); return (t.includes('+') && !t.includes(' ')) ? t.replace(/\+/g, ' ') : t; }
+  const PRICE_RE = /^(?:(?:€|£|\$|[A-Z]{3}|kr\.?|zł|Kč|Ft|lei|лв\.?)\s?\d[\d.,\s]*|\d[\d.,\s]*\s?(?:€|£|\$|[A-Z]{3}|kr\.?|zł|Kč|Ft|lei|лв\.?|,-))$/;
+  const FREE_RE = /^(?:free|gratis|kostenlos|gratuit|zdarma|brezplačno|ilmainen)$/i;
+  function normalizeListing(l) {
+    const rg = (l.location && l.location.reverse_geocode) || {};
+    const p = l.listing_price || {};
+    const photo = l.primary_listing_photo && (l.primary_listing_photo.image ? l.primary_listing_photo.image.uri : l.primary_listing_photo.photo_image_url);
+    return {
+      id: String(l.id),
+      title: cleanTitle(l.marketplace_listing_title || l.custom_title || ''),
+      priceText: p.formatted_amount || '',
+      amount: p.amount != null ? parseFloat(p.amount) : null,
+      city: rg.city || (rg.city_page && rg.city_page.display_name) || '',
+      state: rg.state || '',
+      cityName: (rg.city_page && rg.city_page.display_name) || '',
+      img: photo || '',
+      sold: !!l.is_sold, pending: !!l.is_pending,
+      created: l.creation_time || null,
+      delivery: l.delivery_types || null,
+      src: 'json',
+    };
+  }
+  function parseTiles(doc) {
+    const out = [];
+    const seen = new Set();
+    doc.querySelectorAll('a[href*="/marketplace/item/"]').forEach((a) => {
+      const m = a.getAttribute('href').match(/\/marketplace\/item\/(\d+)/);
+      if (!m || seen.has(m[1])) return;
+      seen.add(m[1]);
+      const lines = (a.innerText || '').split('\n').map((s) => s.trim()).filter(Boolean);
+      if (!lines.length) return;
+      const isPrice = (s) => s.length < 25 && (PRICE_RE.test(s) || FREE_RE.test(s));
+      let i = 0; const prices = [];
+      while (i < lines.length && isPrice(lines[i])) prices.push(lines[i++]);
+      const title = lines[i] || '';
+      const loc = lines[i + 1] || '';
+      const img = a.querySelector('img');
+      out.push({ id: m[1], title: cleanTitle(title), priceText: prices[0] || '', amount: null, city: loc, state: '', cityName: loc,
+        img: img ? img.src : '', sold: /sold|verkauft|venduto|vendu/i.test(lines.join(' ')), pending: false, created: null, delivery: null, src: 'dom' });
+    });
+    return out;
+  }
+  if (typeof window !== 'undefined') window.__FRS_PARSE = { parseListingsFromJSONText, parseTiles };
+
+  // ======================================================================
+  // APP SIDE (bridge)
+  // ======================================================================
+  function initBridge() {
+    const post = (msg) => window.postMessage(Object.assign({ frs: true, from: 'helper' }, msg), '*');
+    let active = null; // job id
+    let sentChunks = new Set();
+    let polling = false;
+
+    async function poll() {
+      if (polling) return; polling = true;
+      while (active) {
+        const id = active;
+        const prog = await jget('prog:' + id, null);
+        const total = prog ? prog.total : 0;
+        const fresh = [];
+        for (let i = 0; i < total; i++) {
+          if (sentChunks.has(i)) continue;
+          const c = await jget('res:' + id + ':' + i, null);
+          if (c) { sentChunks.add(i); fresh.push(c); }
+        }
+        post({ type: 'progress', id, prog, chunks: fresh });
+        if (prog && (prog.status === 'done' || prog.status === 'error' || prog.status === 'stopped') && sentChunks.size >= prog.done) {
+          // clean up storage
+          for (let i = 0; i < total; i++) await store.del('res:' + id + ':' + i);
+          await store.del('prog:' + id); await store.del('stop:' + id);
+          active = null; break;
+        }
+        await sleep(900);
+      }
+      polling = false;
+    }
+
+    window.addEventListener('message', async (ev) => {
+      const d = ev.data;
+      if (!d || !d.frs || d.from !== 'app') return;
+      if (d.type === 'hello') post({ type: 'bridge', version: VERSION });
+      if (d.type === 'start') {
+        await jset('job:' + d.job.id, d.job);
+        await jset('currentJob', d.job.id);
+        await jset('prog:' + d.job.id, { status: 'waiting', done: 0, total: d.job.steps.length });
+        active = d.job.id; sentChunks = new Set();
+        post({ type: 'started', id: d.job.id });
+        poll();
+      }
+      if (d.type === 'stop' && d.id) { await jset('stop:' + d.id, true); }
+    });
+    document.documentElement.setAttribute('data-frs-helper', VERSION);
+    post({ type: 'bridge', version: VERSION });
+  }
+
+  // ======================================================================
+  // FACEBOOK SIDE: worker + message prefill + launcher button
+  // ======================================================================
+  function buildStepUrl(s) {
+    const u = new URL('https://www.facebook.com/marketplace/' + encodeURIComponent(s.loc) + '/search/');
+    u.searchParams.set('query', s.q);
+    u.searchParams.set('radius', String(s.radius || 500));
+    u.searchParams.set('exact', 'false');
+    if (s.sortBy) u.searchParams.set('sortBy', s.sortBy);
+    if (s.days) u.searchParams.set('daysSinceListed', String(s.days));
+    if (s.minPrice != null) u.searchParams.set('minPrice', String(s.minPrice));
+    if (s.maxPrice != null) u.searchParams.set('maxPrice', String(s.maxPrice));
+    return u.toString();
+  }
+
+  function banner(html, id) {
+    let b = document.getElementById(id || 'frs-banner');
+    if (!b) {
+      b = document.createElement('div');
+      b.id = id || 'frs-banner';
+      b.style.cssText = 'position:fixed;z-index:2147483647;left:50%;top:12px;transform:translateX(-50%);background:#111827;color:#fff;font:14px/1.4 -apple-system,system-ui,sans-serif;padding:10px 14px;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.35);max-width:92vw;display:flex;gap:10px;align-items:center';
+      document.body.appendChild(b);
+    }
+    b.innerHTML = html;
+    return b;
+  }
+
+  function findListingsScript() {
+    const scripts = document.querySelectorAll('script[type="application/json"]');
+    for (const s of scripts) if (s.textContent.includes('marketplace_listing_title')) return s.textContent;
+    return null;
+  }
+
+  async function workerLoop(jobId) {
+    const job = await jget('job:' + jobId, null);
+    if (!job) { banner('Marketplace Radar: job not found. You can close this tab.'); return; }
+    let idx = parseInt(sessionStorage.getItem('frsIdx') || '0', 10);
+    const total = job.steps.length;
+
+    const stopBtn = () => {
+      const b = document.getElementById('frs-stop');
+      if (b) b.onclick = async () => { await jset('stop:' + jobId, true); };
+    };
+
+    while (idx < total) {
+      if (await jget('stop:' + jobId, false)) {
+        await jset('prog:' + jobId, { status: 'stopped', done: idx, total });
+        banner('Marketplace Radar: stopped. You can close this tab.');
+        sessionStorage.removeItem('frsw');
+        return;
+      }
+      const step = job.steps[idx];
+      const url = buildStepUrl(step);
+      const pending = sessionStorage.getItem('frsPending');
+      banner(`<b>Marketplace Radar</b>&nbsp; searching “${escapeHtml(step.q)}” around ${escapeHtml(step.name)} &nbsp;(${idx + 1}/${total}) <button id="frs-stop" style="margin-left:8px;background:#ef4444;color:#fff;border:0;border-radius:6px;padding:4px 10px;cursor:pointer">Stop</button>`);
+      stopBtn();
+      await jset('prog:' + jobId, { status: 'running', done: idx, total, current: step.name, q: step.q });
+
+      if (pending !== String(idx)) {
+        sessionStorage.setItem('frsPending', String(idx));
+        location.href = url;
+        return; // the next page load continues
+      }
+
+      // ---- we are on the step page: collect ----
+      const result = { step: idx, name: step.name, cc: step.cc, q: step.q, lat: step.lat, lng: step.lng, listings: [], error: null, resolved: '' };
+      if (/\/login|checkpoint/.test(location.pathname) || document.querySelector('form#login_form, input[name="pass"]')) {
+        result.error = 'not_logged_in';
+        await jset('res:' + jobId + ':' + idx, result);
+        await jset('prog:' + jobId, { status: 'error', error: 'not_logged_in', done: idx + 1, total });
+        banner('Marketplace Radar: please log in to Facebook in this browser, then search again.');
+        sessionStorage.removeItem('frsw');
+        return;
+      }
+      if (/\/marketplace\/category\//.test(location.pathname)) result.error = 'location_not_recognised';
+
+      let jsonText = null; const t0 = Date.now();
+      while (Date.now() - t0 < 12000) {
+        jsonText = findListingsScript();
+        if (jsonText) break;
+        if (/No listings found|Keine Angebote|Nessun annuncio|Aucune annonce|No se encontraron/i.test(document.body.innerText)) break;
+        await sleep(400);
+      }
+      const byId = new Map();
+      if (jsonText) parseListingsFromJSONText(jsonText).forEach((l) => byId.set(l.id, l));
+      // extra pages: let Facebook load more by scrolling
+      // (Facebook recycles tiles while scrolling, so read them after every scroll)
+      const addTiles = () => parseTiles(document).forEach((l) => { if (!byId.has(l.id)) byId.set(l.id, l); });
+      addTiles();
+      for (let p = 0; p < (job.deep || 0); p++) {
+        if (!byId.size) break;
+        window.scrollTo(0, document.body.scrollHeight);
+        await sleep(1800 + Math.random() * 800);
+        addTiles();
+      }
+      result.listings = [...byId.values()];
+      const lab = [...document.querySelectorAll('[role="button"][aria-label]')].map((b) => b.getAttribute('aria-label')).find((t) => /^Location:|Standort:|Posizione:|Lieu|Ubicación|Plats:|Lokalizacja/i.test(t));
+      result.resolved = lab || '';
+      await jset('res:' + jobId + ':' + idx, result);
+
+      idx += 1;
+      sessionStorage.setItem('frsIdx', String(idx));
+      await jset('prog:' + jobId, { status: idx >= total ? 'done' : 'running', done: idx, total, current: step.name, q: step.q });
+      if (idx < total) await sleep(1200 + Math.random() * 1600);
+    }
+    sessionStorage.removeItem('frsw'); sessionStorage.removeItem('frsIdx'); sessionStorage.removeItem('frsPending');
+    banner('<b>Marketplace Radar</b>&nbsp; done — results are in the Radar tab. This tab will close.');
+    setTimeout(() => { try { window.close(); } catch (e) { /* ignore */ } }, 2500);
+  }
+
+  function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+  // ---- message prefill on an item page ----
+  function b64urlDecode(s) {
+    s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '=';
+    const bin = atob(s); const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+  function setNativeValue(el, value) {
+    if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+      const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    } else {
+      el.focus();
+      document.execCommand('selectAll', false, null);
+      document.execCommand('insertText', false, value);
+    }
+  }
+  async function prefillMessage(text) {
+    const showFallback = (why) => {
+      const b = banner(`<span><b>Marketplace Radar</b> ${why}</span><button id="frs-copy" style="background:#2563eb;color:#fff;border:0;border-radius:6px;padding:4px 10px;cursor:pointer">Copy message</button><button id="frs-x" style="background:#374151;color:#fff;border:0;border-radius:6px;padding:4px 8px;cursor:pointer">✕</button>`, 'frs-msg');
+      b.querySelector('#frs-copy').onclick = async () => { try { await navigator.clipboard.writeText(text); b.querySelector('#frs-copy').textContent = 'Copied ✓'; } catch (e) { prompt('Copy this message:', text); } };
+      b.querySelector('#frs-x').onclick = () => b.remove();
+    };
+    const findBox = () => {
+      const dlg = document.querySelector('[role="dialog"]');
+      const scope = dlg || document;
+      const tas = [...scope.querySelectorAll('textarea, [contenteditable="true"][role="textbox"]')].filter((e) => e.offsetParent !== null && !/search/i.test(e.getAttribute('aria-label') || ''));
+      return tas[0] || null;
+    };
+    const t0 = Date.now();
+    let clicked = false;
+    while (Date.now() - t0 < 15000) {
+      let box = findBox();
+      if (box) {
+        setNativeValue(box, text);
+        box.style.outline = '3px solid #22c55e';
+        banner('<b>Marketplace Radar</b>&nbsp; message filled in — check it and press Send yourself.', 'frs-msg');
+        return;
+      }
+      if (!clicked) {
+        const btn = [...document.querySelectorAll('[role="button"], button')].find((b) => {
+          const t = ((b.getAttribute('aria-label') || '') + ' ' + (b.innerText || '')).trim();
+          return /^(Message|Send seller a message|Message seller|Email seller|Send message|Nachricht|Verkäufer|Messaggio|Contatta|Envoyer un message|Contacter|Enviar mensaje|Skicka meddelande|Mejla säljaren|Wyślij wiadomość)/i.test(t);
+        });
+        if (btn) { btn.click(); clicked = true; }
+      }
+      await sleep(500);
+    }
+    showFallback('couldn’t find the message box. Copy the text and paste it in.');
+  }
+
+  function launcherButton() {
+    if (document.getElementById('frs-launch')) return;
+    const a = document.createElement('a');
+    a.id = 'frs-launch';
+    a.href = 'https://pangbom.github.io/marketplace-radar/';
+    a.target = '_blank';
+    a.textContent = '📡 Radar';
+    a.title = 'Search all of Europe with Marketplace Radar';
+    a.style.cssText = 'position:fixed;z-index:2147483646;right:16px;bottom:16px;background:#111827;color:#fff;font:600 13px -apple-system,system-ui,sans-serif;padding:8px 12px;border-radius:999px;text-decoration:none;box-shadow:0 4px 16px rgba(0,0,0,.3)';
+    document.body.appendChild(a);
+  }
+
+  async function initFacebook() {
+    // worker detection: first page carries #frsw=<jobId>; later pages use sessionStorage
+    const h = location.hash.match(/frsw=([\w-]+)/);
+    if (h) {
+      sessionStorage.setItem('frsw', h[1]);
+      sessionStorage.setItem('frsIdx', '0');
+      sessionStorage.removeItem('frsPending');
+      history.replaceState(null, '', location.pathname + location.search);
+    }
+    const jobId = sessionStorage.getItem('frsw');
+    if (jobId) {
+      // wait until the job exists (the app writes it right before opening this tab)
+      for (let i = 0; i < 20 && !(await jget('job:' + jobId, null)); i++) await sleep(500);
+      return workerLoop(jobId);
+    }
+    const m = location.hash.match(/frsmsg=([\w-]+)/);
+    if (m && /\/marketplace\/item\//.test(location.pathname)) {
+      let text = ''; try { text = b64urlDecode(m[1]); } catch (e) { /* ignore */ }
+      history.replaceState(null, '', location.pathname + location.search);
+      if (text) prefillMessage(text);
+    }
+    if (/^\/marketplace/.test(location.pathname)) launcherButton();
+  }
+
+  if (isFB) initFacebook();
+  else initBridge();
+})();
