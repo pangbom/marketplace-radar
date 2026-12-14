@@ -29,11 +29,20 @@
 <div id="progress" class="progress hidden">
   <div class="bar"><div id="progFill"></div></div>
   <span id="progText"></span>
+  <button id="resumeBtn" class="primary hidden">Resume Facebook search</button>
   <button id="stopBtn" class="ghost danger">Stop</button>
 </div>
 
 <main>
   <aside id="filters" class="panel">
+    <h3>Sources</h3>
+    <label class="check"><input type="checkbox" id="useFB"> Facebook Marketplace</label>
+    <div class="muted small hint">Opens one small Facebook window while it searches — Facebook only shows listings to a real page.</div>
+    <label class="check"><input type="checkbox" id="useOthers"> Other marketplaces in the chosen countries</label>
+    <div class="muted small hint">Runs in the background, no windows. <span id="siteList"></span></div>
+    <label class="row">Vinted countries (heavy pages)
+      <select id="vintedMax"><option value="0">none</option><option value="2">2 nearest</option><option value="4">4 nearest</option><option value="8">8 nearest</option></select>
+    </label>
     <h3>Where</h3>
     <div class="presets">
       <button type="button" data-preset="all">All Europe</button>
@@ -66,6 +75,7 @@
       <select id="deep"><option value="0">1 page (fast)</option><option value="2">~3 pages</option><option value="5">~6 pages (slow)</option></select>
     </label>
     <label class="check"><input type="checkbox" id="hideSold" checked> Hide sold / pending</label>
+    <label class="check"><input type="checkbox" id="onlyCountries" checked> Only show listings located in the chosen countries</label>
     <label class="check"><input type="checkbox" id="onlyNew"> Only show new since last search</label>
 
     <h3>Also search</h3>
@@ -76,6 +86,7 @@
     <div class="toolbar">
       <span id="resultsInfo" class="muted"></span>
       <span class="spacer"></span>
+      <label>Source <select id="source"><option value="all">All sources</option></select></label>
       <label>Sort <select id="sort">
         <option value="eur">Price ↑</option><option value="-eur">Price ↓</option>
         <option value="dist">Distance from home</option><option value="new">Newest</option><option value="rel">Facebook order</option>
@@ -133,7 +144,7 @@
     <h3 id="mTitle">Message seller</h3>
     <div class="row2"><label>Language <select id="mLang"></select></label></div>
     <textarea id="mText" rows="6"></textarea>
-    <p class="muted small">Opens the listing on Facebook and fills in the message. You check it and press Send yourself.</p>
+    <p class="muted small" id="mHint">Opens the listing on Facebook and fills in the message. You check it and press Send yourself.</p>
     <div class="actions">
       <button id="mCopy" class="ghost">Copy</button>
       <button id="mCancel" class="ghost">Cancel</button>

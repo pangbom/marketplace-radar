@@ -1,12 +1,14 @@
 # 📡 Marketplace Radar
 
-Search **Facebook Marketplace across all of Europe at once** — without Facebook's 500 km limit, and without paying a scraping service.
+Search **Facebook Marketplace and 20+ European second-hand sites at once**: Bolha, Njuškalo, willhaben, Kleinanzeigen, Subito, Marktplaats, 2dehands, Wallapop, OLX (PL/RO/BG/PT), Bazoš (CZ/SK), Blocket, FINN, DBA, Tori, Jófogás, leboncoin, Vinted and eBay.de. No 500 km limit, and no paid scraping service.
 
 **App:** https://pangbom.github.io/marketplace-radar/
 
 It works in **Safari, Chrome, Edge and Firefox**. The searches run in your own browser with your own Facebook login, the same way you'd do them by hand. Nothing goes through a third-party server.
 
 ## What it does
+
+- **Other marketplaces in the background.** For every country you pick, the helper also searches that country's main classifieds site in the background, with no extra windows. Those results go into the same list and map, with a source label and filter.
 
 - **One search, whole of Europe.** 38 countries are covered by 22 search centers, each searched at the maximum 500 km radius. Pick countries or use the presets (All Europe / EU only / Near home). "Thorough" mode uses all 61 centers to get more results for common items.
 - **Exact title match.** Facebook's search is fuzzy, so "hexacharger" also returns Dodge Chargers. Radar keeps only listings whose title contains your words. It handles spacing and accents, so "hexa charger" matches "HexaCharger".

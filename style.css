@@ -60,3 +60,5 @@ main{flex:1;display:flex;min-height:0}
   .mobile-only{display:inline-block}.list.grid{grid-template-columns:1fr}.tabs{width:100%}
   body{display:block}main{display:block}.view{min-height:80vh}.split{height:80vh}
 }
+.src{display:inline-block;font-size:10px;font-weight:600;padding:0 6px;border-radius:6px;background:#1877f2;color:#fff;margin-right:3px}
+.src:not(.src-fb){background:#475569}

@@ -17,6 +17,7 @@
   const DEFAULTS = {
     q: '', countries: Object.keys(GRID.names), mode: 'fast', strict: true, exclude: '', minEur: '', maxEur: '', days: '0',
     newest: false, deep: '0', hideSold: true, onlyNew: false, sort: 'eur', showCircles: false,
+    useFB: true, useOthers: true, onlyCountries: true, source: 'all', vintedMax: 4,
     home: { name: 'Bovec, Slovenia', lat: 46.338, lng: 13.552 }, shipTo: 'Slovenia', sigName: '', templates: {},
   };
   const S = Object.assign({}, DEFAULTS, LS.get('settings', {}));
@@ -90,11 +91,13 @@
 
   // ------------------------------------------------------------------ helper bridge
   let helper = null;
+  let SITES = {}; // filled by the helper: key -> {name, cc}
   const pendingStart = [];
   window.addEventListener('message', (ev) => {
     const d = ev.data; if (!d || !d.frs || d.from !== 'helper') return;
-    if (d.type === 'bridge') { helper = d.version; updateHelperNote(); }
-    if (d.type === 'resume' && !job) { const saved = LS.get('activeJob', null); job = { id: d.id, steps: new Array(d.total).fill({}), deep: 0, startedAt: Date.now(), queries: saved && saved.id === d.id ? saved.queries : [], watch: saved && saved.id === d.id ? saved.watch : null }; showProgress(0, d.total, 'resuming…'); }
+    if (d.type === 'bridge') { helper = d.version; if (d.sites) { SITES = d.sites; renderSourceFilter(); } updateHelperNote(); }
+    if (d.type === 'scraped') onScraped(d);
+    if (d.type === 'resume' && !job) { const saved = LS.get('activeJob', null); job = { id: d.id, steps: new Array(d.total).fill({}), deep: 0, startedAt: Date.now(), queries: saved && saved.id === d.id ? saved.queries : [], watch: saved && saved.id === d.id ? saved.watch : null, fbDone: false, fbCount: 0, siteTotal: 0, siteDone: 0, siteErrors: [] }; lastProgressAt = Date.now(); updateProgress('resuming…'); }
     if (d.type === 'progress') onProgress(d);
   });
   function hello() { window.postMessage({ frs: true, from: 'app', type: 'hello' }, '*'); }
@@ -102,7 +105,7 @@
     const n = $('#helperNote');
     if (helper) {
       $('#helperStatus').textContent = 'Helper installed (v' + helper + ').';
-      if (helper < '1.0.1') { n.innerHTML = 'A newer helper is available. <a href="marketplace-radar.user.js">Update helper</a>, then reload this page.'; n.classList.remove('hidden'); }
+      if (helper < '1.1.0') { n.innerHTML = 'A newer helper is available. <a href="marketplace-radar.user.js">Update helper</a>, then reload this page.'; n.classList.remove('hidden'); }
       else n.classList.add('hidden');
       return;
     }
@@ -129,9 +132,10 @@
       // greedy set cover of the selected countries' sample towns (500 km radius, 480 used for margin)
       let need = countries.flatMap((cc) => (GRID.points[cc] || []).map((p) => ({ lat: p[0], lng: p[1], cc })));
       need = need.filter((p) => GRID.centers.some((c) => haversine(p, c) <= 480));
-      while (need.length) {
+      const own = GRID.centers.filter((c) => countries.includes(c.cc));
+      for (const pool of [own, GRID.centers]) while (need.length) {
         let best = null, bestScore = -1;
-        for (const c of GRID.centers) {
+        for (const c of pool) {
           const n = need.filter((p) => haversine(p, c) <= 480).length;
           const score = n + (countries.includes(c.cc) ? 0.6 : 0);
           if (n && score > bestScore) { best = c; bestScore = score; }
@@ -157,23 +161,76 @@
   }
   function parseQueries(s) { return String(s || '').split(/[,;\n]/).map((x) => x.trim()).filter(Boolean); }
 
-  let job = null; // {id, steps, startedAt, watchIds}
+  function countryPoint(cc) { const p = (GRID.points[cc] || [])[0]; return p ? { lat: p[0], lng: p[1] } : null; }
+  function sitesFor(countries) {
+    const keys = Object.keys(SITES);
+    const plain = keys.filter((k) => !k.startsWith('vinted') && (SITES[k].cc ? countries.includes(SITES[k].cc) : countries.includes('DE')));
+    const vinted = keys.filter((k) => k.startsWith('vinted') && countries.includes(SITES[k].cc))
+      .sort((x, y) => { const px = countryPoint(SITES[x].cc), py = countryPoint(SITES[y].cc); return (px ? haversine(S.home, px) : 9e9) - (py ? haversine(S.home, py) : 9e9); })
+      .slice(0, +S.vintedMax || 0);
+    return plain.concat(vinted);
+  }
+  let job = null; // {id, steps, startedAt, watch, fbDone, siteTotal, siteDone}
+  let lastProgressAt = 0;
   function startSearch(queries, extra = {}) {
     if (!queries.length) { toast('Type what you are looking for'); $('#q').focus(); return; }
     if (!S.countries.length) { toast('Pick at least one country'); return; }
     if (!helper) { updateHelperNote(); toast('Install the helper first (see the yellow box)'); return; }
     if (job) { toast('A search is already running'); return; }
-    const steps = extra.steps || planSteps(queries, S.countries, S.mode, S);
+    if (!S.useFB && !S.useOthers) { toast('Turn on at least one source'); return; }
+    const steps = S.useFB ? (extra.steps || planSteps(queries, S.countries, S.mode, S)) : [];
     const id = 'j' + Date.now().toString(36);
-    job = { id, steps, deep: +S.deep || 0, startedAt: Date.now(), queries, watch: extra.watch || null };
+    const tasks = S.useOthers ? queries.flatMap((q) => sitesFor(extra.countries || S.countries).map((site) => ({ site, q }))) : [];
+    job = { id, steps, deep: +S.deep || 0, startedAt: Date.now(), queries, watch: extra.watch || null, fbDone: !steps.length, fbCount: 0, siteTotal: tasks.length, siteDone: 0, siteErrors: [] };
+    lastProgressAt = Date.now();
     // remember which ids existed before this run (for "new")
     Object.keys(results).forEach((k) => seenEver.add(k));
     LS.set('seen', [...seenEver].slice(-20000));
-    LS.set('activeJob', { id, queries, watch: job.watch });
-    window.postMessage({ frs: true, from: 'app', type: 'start', job: { id, steps, deep: job.deep } }, '*');
-    const w = window.open('https://www.facebook.com/marketplace/#frsw=' + id, 'frs-worker');
+    if (tasks.length) window.postMessage({ frs: true, from: 'app', type: 'scrape', id, tasks }, '*');
+    if (steps.length) {
+      LS.set('activeJob', { id, queries, watch: job.watch });
+      window.postMessage({ frs: true, from: 'app', type: 'start', job: { id, steps, deep: job.deep } }, '*');
+      openWorker(id, 0);
+    }
+    updateProgress('starting…');
+  }
+  function openWorker(id, from) {
+    // a small separate window: Facebook only serves listings to a real page, and a visible window isn't slowed down by the browser
+    const w = window.open('https://www.facebook.com/marketplace/#frsw=' + id + (from ? '&from=' + from : ''), 'frs-worker', 'popup,width=460,height=420,left=30,top=60');
     if (!w) toast('Allow pop-ups for this site, then press Search again', 6000);
-    showProgress(0, steps.length, 'starting…');
+    lastProgressAt = Date.now();
+  }
+  function updateProgress(label) {
+    if (!job) return;
+    const parts = [];
+    if (job.steps.length) parts.push(`Facebook ${job.fbCount}/${job.steps.length} areas`);
+    if (job.siteTotal) parts.push(`other sites ${job.siteDone}/${job.siteTotal}`);
+    const total = job.steps.length + job.siteTotal, done = job.fbCount + job.siteDone;
+    showProgress(done, total, parts.join(' · ') + (label ? ' · ' + label : ''));
+  }
+  function maybeFinish() {
+    if (!job || !job.fbDone || job.siteDone < job.siteTotal) return;
+    const n = Object.values(results).filter((r) => r.jobId === job.id && visible(r)).length;
+    const errs = job.siteErrors;
+    endJob(); toast(`Done — ${n} matching listings` + (errs.length ? ` · couldn't read: ${errs.join(', ')}` : ''), errs.length ? 8000 : 3200);
+    runGeocode();
+  }
+  function onScraped(d) {
+    if (!job || d.id !== job.id) return;
+    const res = d.result; job.siteDone++; lastProgressAt = Date.now();
+    if (res.error) job.siteErrors.push(res.name || res.site);
+    (res.listings || []).forEach((l, i) => {
+      const prev = results[l.id];
+      const cp = countryPoint(l.cc) || S.home;
+      results[l.id] = Object.assign({}, prev || {}, l, {
+        q: res.q, eur: toEur(l.cur || 'EUR', l.amount), amt: l.amount, cur: l.cur || 'EUR', priceText: l.priceText,
+        cityName: l.city, centerCC: l.cc, clat: cp.lat, clng: cp.lng, centers: [l.siteName],
+        rank: prev ? prev.rank : 10000 + i, jobId: job.id, firstSeen: (prev && prev.firstSeen) || Date.now(),
+        isNew: prev ? prev.isNew : !seenEver.has(l.id), watch: (job.watch && job.watch.length === 1 ? job.watch[0] : (prev && prev.watch)) || null,
+      });
+      if (l.lat == null && prev && prev.lat != null) { results[l.id].lat = prev.lat; results[l.id].lng = prev.lng; }
+    });
+    saveResults(); render(); updateProgress(); maybeFinish();
   }
   function showProgress(done, total, label) {
     $('#progress').classList.remove('hidden');
@@ -185,14 +242,13 @@
     const p = d.prog || {};
     (d.chunks || []).forEach(ingestChunk);
     if (d.chunks && d.chunks.length) { saveResults(); render(); runGeocode(); }
-    if (p.status === 'error' && p.error === 'not_logged_in') { endJob(); toast('Log in to Facebook in this browser first, then search again.', 8000); return; }
-    if (p.status === 'done' || p.status === 'stopped') {
-      const n = Object.values(results).filter((r) => r.jobId === job.id && visible(r)).length;
-      endJob(); toast(`Done — ${n} matching listings`);
-      runGeocode();
-      return;
-    }
-    showProgress(p.done || 0, p.total || 0, p.status === 'waiting' ? 'waiting for the Facebook tab…' : `“${p.q || ''}” around ${p.current || ''}`);
+    if ((p.done || 0) !== job.fbCount || (d.chunks && d.chunks.length)) lastProgressAt = Date.now();
+    job.fbCount = p.done || 0;
+    if (p.status === 'error' && p.error === 'not_logged_in') { job.fbDone = true; toast('Log in to Facebook in this browser first, then search again.', 8000); maybeFinish(); return; }
+    if (p.status === 'done' || p.status === 'stopped') { job.fbDone = true; maybeFinish(); return; }
+    const stalled = Date.now() - lastProgressAt > 45000;
+    $('#resumeBtn').classList.toggle('hidden', !stalled);
+    updateProgress(stalled ? 'Facebook window stopped responding' : (p.status === 'waiting' ? 'waiting for the Facebook window…' : `“${p.q || ''}” around ${p.current || ''}`));
   }
   function endJob() {
     if (job && job.watch) {
@@ -262,6 +318,9 @@
   // ------------------------------------------------------------------ filtering + render
   function visible(r) {
     if (hidden.has(r.id)) return false;
+    if (S.source !== 'all' && (r.site || 'fb') !== S.source) return false;
+    const rcc = r.cc || (r.site ? null : null);
+    if (S.onlyCountries && rcc && !S.countries.includes(rcc)) return false;
     if (S.hideSold && (r.sold || r.pending)) return false;
     if (S.strict && r.q && !titleMatches(r.title, r.q)) return false;
     if (S.exclude && excluded(r.title, S.exclude)) return false;
@@ -281,12 +340,14 @@
     const d = distOf(r);
     const eur = r.eur != null && r.cur !== 'EUR' ? ` <span class="muted">≈ €${Math.round(r.eur)}</span>` : '';
     const isSaved = !!saved[r.id];
+    const link = r.url || fbItemUrl(r.id);
+    const src = r.siteName || 'Facebook';
     return `<article class="card ${r.isNew ? 'new' : ''}" data-id="${esc(r.id)}">
-      <a class="thumb" href="${fbItemUrl(r.id)}" target="_blank" rel="noopener">${r.img ? `<img loading="lazy" src="${esc(r.img)}" alt="">` : '<div class="noimg">no photo</div>'}</a>
+      <a class="thumb" href="${esc(link)}" target="_blank" rel="noopener">${r.img ? `<img loading="lazy" src="${esc(r.img)}" alt="">` : '<div class="noimg">no photo</div>'}</a>
       <div class="info">
         <div class="price">${esc(r.priceText || '—')}${eur}${r.isNew ? ' <span class="badge">new</span>' : ''}${r.sold ? ' <span class="badge gray">sold</span>' : ''}${r.pending ? ' <span class="badge gray">pending</span>' : ''}</div>
-        <a class="title" href="${fbItemUrl(r.id)}" target="_blank" rel="noopener">${esc(r.title)}</a>
-        <div class="meta">${flag(r.cc || r.centerCC)} ${esc(r.cityName || r.city)}${d != null ? ` · ${Math.round(d)} km` : ''}${r.created ? ' · ' + ago(r.created) : ''}</div>
+        <a class="title" href="${esc(link)}" target="_blank" rel="noopener">${esc(r.title)}</a>
+        <div class="meta"><span class="src src-${esc(r.site || 'fb')}">${esc(src)}</span> ${flag(r.cc || r.centerCC)} ${esc(r.cityName || r.city)}${d != null ? ` · ${Math.round(d)} km` : ''}${r.created ? ' · ' + ago(r.created) : ''}</div>
         <div class="actions">
           <button data-act="msg" class="primary sm">✉︎ Message</button>
           <button data-act="star" class="ghost sm" title="Save">${isSaved ? '★' : '☆'}</button>
@@ -329,7 +390,7 @@
       const lat = r.lat ?? null; if (lat == null) return;
       const m = L.circleMarker([r.lat, r.lng], { radius: 8, weight: 2, color: '#fff', fillColor: r.isNew ? '#16a34a' : '#2563eb', fillOpacity: 0.95 });
       m.bindTooltip(esc((r.priceText || '') + ' · ' + r.title));
-      m.bindPopup(`<div class="pop">${r.img ? `<img src="${esc(r.img)}">` : ''}<b>${esc(r.priceText)}</b><br>${esc(r.title)}<br><span class="muted">${esc(r.cityName || r.city)}</span><br><a href="${fbItemUrl(r.id)}" target="_blank" rel="noopener">Open on Facebook</a></div>`);
+      m.bindPopup(`<div class="pop">${r.img ? `<img src="${esc(r.img)}">` : ''}<b>${esc(r.priceText)}</b><br>${esc(r.title)}<br><span class="muted">${esc(r.cityName || r.city)}</span><br><a href="${esc(r.url || fbItemUrl(r.id))}" target="_blank" rel="noopener">Open on ${esc(r.siteName || 'Facebook')}</a></div>`);
       m.on('click', () => { const el = $(`.card[data-id="${CSS.escape(r.id)}"]`); if (el) { el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1200); } });
       markersById[r.id] = m; cluster.addLayer(m);
     });
@@ -353,7 +414,9 @@
   }
   function updateCenterInfo() {
     const n = centersFor(S.countries, S.mode).length; const qn = Math.max(1, parseQueries($('#q').value).length);
-    $('#centerInfo').textContent = `${S.countries.length} countries → ${n} search centers × ${qn} term(s) ≈ ${Math.ceil(n * qn * (5 + 2.2 * (+S.deep || 0)) / 60)} min`;
+    const ns = sitesFor(S.countries).length;
+    $('#centerInfo').textContent = `${S.countries.length} countries → ${S.useFB ? n + ' Facebook areas (≈' + Math.ceil(n * qn * (5 + 2.2 * (+S.deep || 0)) / 60) + ' min)' : 'Facebook off'} · ${S.useOthers ? ns + ' other sites' : 'other sites off'} × ${qn} term(s)`;
+    const sl = $('#siteList'); if (sl) sl.textContent = S.useOthers ? (sitesFor(S.countries).map((k) => SITES[k].name).join(', ') || (helper ? 'none for these countries' : 'install/update the helper to list sites')) : '';
   }
   function renderOtherSites() {
     const q = encodeURIComponent(parseQueries($('#q').value)[0] || S.q || '');
@@ -371,7 +434,7 @@
     $('#otherSites').innerHTML = q ? sites.map(([n, u]) => `<a href="${u}" target="_blank" rel="noopener">${n}</a>`).join('') : '<span class="muted small">Type a search to get links.</span>';
   }
   function bindFilters() {
-    const fields = ['mode', 'strict', 'exclude', 'minEur', 'maxEur', 'days', 'newest', 'deep', 'hideSold', 'onlyNew', 'sort', 'showCircles'];
+    const fields = ['mode', 'strict', 'exclude', 'minEur', 'maxEur', 'days', 'newest', 'deep', 'hideSold', 'onlyNew', 'sort', 'showCircles', 'useFB', 'useOthers', 'onlyCountries', 'source', 'vintedMax'];
     fields.forEach((f) => {
       const el = $('#' + f); if (!el) return;
       if (el.type === 'checkbox') el.checked = !!S[f]; else el.value = S[f];
@@ -393,6 +456,18 @@
     $('#q').addEventListener('input', () => { S.q = $('#q').value; saveSettings(); updateCenterInfo(); renderOtherSites(); });
   }
 
+  function renderSourceFilter() {
+    const sel = $('#source'); if (!sel) return;
+    const opts = [['all', 'All sources'], ['fb', 'Facebook']].concat(Object.entries(SITES).map(([k, s]) => [k, s.name]));
+    sel.innerHTML = opts.map(([v, n]) => `<option value="${v}" ${S.source === v ? 'selected' : ''}>${esc(n)}</option>`).join('');
+    updateCenterInfo();
+  }
+  setInterval(() => {
+    if (!job || job.fbDone || !job.steps.length) return;
+    if (Date.now() - lastProgressAt > 45000) { $('#resumeBtn').classList.remove('hidden'); updateProgress('Facebook window stopped responding — press Resume'); }
+  }, 5000);
+  $('#resumeBtn').onclick = () => { if (job) { openWorker(job.id, job.fbCount); $('#resumeBtn').classList.add('hidden'); } };
+
   // ------------------------------------------------------------------ actions
   function listingById(id) { return results[id] || saved[id]; }
   function langFor(r) { return CC_LANG[r.cc || r.centerCC] || 'en'; }
@@ -407,11 +482,17 @@
     const setText = () => { const l = $('#mLang').value; $('#mText').value = fillTpl((S.templates[l] || TPL[l]), r); };
     $('#mLang').onchange = setText; setText();
     $('#mTitle').textContent = 'Message: ' + r.title;
+    $('#mOpen').textContent = r.site ? 'Copy & open on ' + r.siteName : 'Open & fill on Facebook';
+    $('#mHint').textContent = r.site ? 'Copies the message and opens the listing. Paste it into the seller contact form there.' : 'Opens the listing on Facebook and fills in the message. You check it and press Send yourself.';
     $('#modal').classList.remove('hidden');
   }
   $('#mCancel').onclick = () => $('#modal').classList.add('hidden');
   $('#mCopy').onclick = async () => { try { await navigator.clipboard.writeText($('#mText').value); toast('Copied'); } catch (e) { toast('Copy failed — select the text manually'); } };
-  $('#mOpen').onclick = () => {
+  $('#mOpen').onclick = async () => {
+    if (modalItem.site) {
+      try { await navigator.clipboard.writeText($('#mText').value); } catch (e) { /* ignore */ }
+      window.open(modalItem.url, '_blank'); $('#modal').classList.add('hidden'); toast('Message copied — paste it on ' + modalItem.siteName); return;
+    }
     const url = fbItemUrl(modalItem.id) + '#frsmsg=' + b64url($('#mText').value);
     window.open(url, '_blank');
     modalItem.messaged = Date.now(); if (saved[modalItem.id]) saved[modalItem.id].messaged = Date.now();
@@ -451,7 +532,7 @@
     const w = watches.find((x) => x.id === b.closest('.watch').dataset.w);
     if (b.dataset.wact === 'del') { watches = watches.filter((x) => x !== w); LS.set('watches', watches); renderWatches(); }
     if (b.dataset.wact === 'load') { applyWatch(w); showView('results'); render(); }
-    if (b.dataset.wact === 'run') { applyWatch(w); showView('results'); startSearch(w.queries, { steps: watchSteps([w]), watch: [w.id] }); }
+    if (b.dataset.wact === 'run') { applyWatch(w); showView('results'); startSearch(w.queries, { steps: watchSteps([w]), watch: [w.id], countries: w.countries }); }
   });
   $('#runAllWatches').onclick = () => { if (!watches.length) return toast('No watches yet'); showView('results'); startSearch(watches.flatMap((w) => w.queries), { steps: watchSteps(watches), watch: watches.map((w) => w.id) }); };
   $('#saveWatch').onclick = () => {
@@ -464,13 +545,13 @@
 
   // misc toolbar
   $('#exportCsv').onclick = () => {
-    const rows = [['title', 'price', 'eur', 'city', 'country', 'km_from_home', 'listed', 'url']].concat(currentList().map((r) => [r.title, r.priceText, r.eur != null ? Math.round(r.eur) : '', r.cityName || r.city, r.cc || r.centerCC, distOf(r) != null ? Math.round(distOf(r)) : '', r.created ? new Date(r.created * 1000).toISOString().slice(0, 10) : '', fbItemUrl(r.id)]));
+    const rows = [['title', 'price', 'eur', 'city', 'country', 'km_from_home', 'listed', 'source', 'url']].concat(currentList().map((r) => [r.title, r.priceText, r.eur != null ? Math.round(r.eur) : '', r.cityName || r.city, r.cc || r.centerCC, distOf(r) != null ? Math.round(distOf(r)) : '', r.created ? new Date(r.created * 1000).toISOString().slice(0, 10) : '', r.siteName || 'Facebook', r.url || fbItemUrl(r.id)]));
     const csv = rows.map((row) => row.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = 'marketplace-radar.csv'; a.click();
   };
   $('#clearResults').onclick = () => { results = {}; saveResults(); failedCenters.clear(); render(); };
   $('#toggleMap').onclick = () => { document.body.classList.toggle('showmap'); setTimeout(() => map && map.invalidateSize(), 50); };
-  $('#stopBtn').onclick = () => { if (job) window.postMessage({ frs: true, from: 'app', type: 'stop', id: job.id }, '*'); toast('Stopping after the current area…'); };
+  $('#stopBtn').onclick = () => { if (!job) return; window.postMessage({ frs: true, from: 'app', type: 'stop', id: job.id }, '*'); if (Date.now() - lastProgressAt > 45000 || !job.steps.length) { endJob(); toast('Stopped'); } else toast('Stopping after the current area…'); };
   $('#searchForm').addEventListener('submit', (e) => { e.preventDefault(); startSearch(parseQueries($('#q').value)); });
 
   // views
