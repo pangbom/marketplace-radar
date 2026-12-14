@@ -17,7 +17,7 @@
   const DEFAULTS = {
     q: '', countries: Object.keys(GRID.names), mode: 'fast', strict: true, exclude: '', minEur: '', maxEur: '', days: '0',
     newest: false, deep: '0', hideSold: true, onlyNew: false, sort: 'eur', showCircles: false,
-    useFB: true, useOthers: true, onlyCountries: true, source: 'all', vintedMax: 4,
+    useFB: true, useOthers: true, onlyCountries: true, source: 'all', vinted: 'SI',
     home: { name: 'Bovec, Slovenia', lat: 46.338, lng: 13.552 }, shipTo: 'Slovenia', sigName: '', templates: {},
   };
   const S = Object.assign({}, DEFAULTS, LS.get('settings', {}));
@@ -97,7 +97,7 @@
     const d = ev.data; if (!d || !d.frs || d.from !== 'helper') return;
     if (d.type === 'bridge') { helper = d.version; if (d.sites) { SITES = d.sites; renderSourceFilter(); } updateHelperNote(); }
     if (d.type === 'scraped') onScraped(d);
-    if (d.type === 'resume' && !job) { const saved = LS.get('activeJob', null); job = { id: d.id, steps: new Array(d.total).fill({}), deep: 0, startedAt: Date.now(), queries: saved && saved.id === d.id ? saved.queries : [], watch: saved && saved.id === d.id ? saved.watch : null, fbDone: false, fbCount: 0, siteTotal: 0, siteDone: 0, siteErrors: [] }; lastProgressAt = Date.now(); updateProgress('resuming…'); }
+    if (d.type === 'resume' && !job && (LS.get('activeJob', null) || {}).id === d.id) { const saved = LS.get('activeJob', null); job = { id: d.id, steps: new Array(d.total).fill({}), deep: 0, startedAt: Date.now(), queries: saved && saved.id === d.id ? saved.queries : [], watch: saved && saved.id === d.id ? saved.watch : null, fbDone: false, fbCount: 0, siteTotal: 0, siteDone: 0, siteErrors: [] }; lastProgressAt = Date.now(); updateProgress('resuming…'); }
     if (d.type === 'progress') onProgress(d);
   });
   function hello() { window.postMessage({ frs: true, from: 'app', type: 'hello' }, '*'); }
@@ -169,10 +169,9 @@
   function sitesFor(countries) {
     const keys = Object.keys(SITES);
     const plain = keys.filter((k) => !k.startsWith('vinted') && (SITES[k].cc ? countries.includes(SITES[k].cc) : countries.includes('DE')));
-    const vinted = keys.filter((k) => k.startsWith('vinted') && countries.includes(SITES[k].cc))
-      .sort((x, y) => { const px = countryPoint(SITES[x].cc), py = countryPoint(SITES[y].cc); return (px ? haversine(S.home, px) : 9e9) - (py ? haversine(S.home, py) : 9e9); })
-      .slice(0, +S.vintedMax || 0);
-    return plain.concat(vinted);
+    // Vinted: one catalog = everything a buyer in that country can order (its whole shipping group)
+    const v = S.vinted && SITES['vinted' + S.vinted] ? ['vinted' + S.vinted] : [];
+    return plain.concat(v);
   }
   let job = null; // {id, steps, startedAt, watch, fbDone, siteTotal, siteDone}
   let lastProgressAt = 0;
@@ -322,7 +321,7 @@
   // ------------------------------------------------------------------ filtering + render
   function visible(r) {
     if (hidden.has(r.id)) return false;
-    if (S.source !== 'all' && (r.site || 'fb') !== S.source) return false;
+    if (S.source !== 'all' && ((r.site || 'fb').startsWith('vinted') ? 'vinted' : (r.site || 'fb')) !== S.source) return false;
     const rcc = r.cc || (r.site ? null : null);
     if (S.onlyCountries && rcc && !S.countries.includes(rcc)) return false;
     if (S.hideSold && (r.sold || r.pending)) return false;
@@ -438,7 +437,7 @@
     $('#otherSites').innerHTML = q ? sites.map(([n, u]) => `<a href="${u}" target="_blank" rel="noopener">${n}</a>`).join('') : '<span class="muted small">Type a search to get links.</span>';
   }
   function bindFilters() {
-    const fields = ['mode', 'strict', 'exclude', 'minEur', 'maxEur', 'days', 'newest', 'deep', 'hideSold', 'onlyNew', 'sort', 'showCircles', 'useFB', 'useOthers', 'onlyCountries', 'source', 'vintedMax'];
+    const fields = ['mode', 'strict', 'exclude', 'minEur', 'maxEur', 'days', 'newest', 'deep', 'hideSold', 'onlyNew', 'sort', 'showCircles', 'useFB', 'useOthers', 'onlyCountries', 'source', 'vinted'];
     fields.forEach((f) => {
       const el = $('#' + f); if (!el) return;
       if (el.type === 'checkbox') el.checked = !!S[f]; else el.value = S[f];
@@ -462,7 +461,7 @@
 
   function renderSourceFilter() {
     const sel = $('#source'); if (!sel) return;
-    const opts = [['all', 'All sources'], ['fb', 'Facebook']].concat(Object.entries(SITES).map(([k, s]) => [k, s.name]));
+    const opts = [['all', 'All sources'], ['fb', 'Facebook']].concat(Object.entries(SITES).filter(([k]) => !k.startsWith('vinted')).map(([k, s]) => [k, s.name])).concat([['vinted', 'Vinted']]);
     sel.innerHTML = opts.map(([v, n]) => `<option value="${v}" ${S.source === v ? 'selected' : ''}>${esc(n)}</option>`).join('');
     updateCenterInfo();
   }
@@ -555,7 +554,7 @@
   };
   $('#clearResults').onclick = () => { results = {}; saveResults(); failedCenters.clear(); render(); };
   $('#toggleMap').onclick = () => { document.body.classList.toggle('showmap'); setTimeout(() => map && map.invalidateSize(), 50); };
-  $('#stopBtn').onclick = () => { if (!job) return; window.postMessage({ frs: true, from: 'app', type: 'stop', id: job.id }, '*'); if (Date.now() - lastProgressAt > 45000 || !job.steps.length) { endJob(); toast('Stopped'); } else toast('Stopping after the current area…'); };
+  $('#stopBtn').onclick = () => { if (!job) return; window.postMessage({ frs: true, from: 'app', type: 'stop', id: job.id }, '*'); endJob(); toast('Stopped. Results so far are kept.'); };
   $('#searchForm').addEventListener('submit', (e) => { e.preventDefault(); startSearch(parseQueries($('#q').value)); });
 
   // views

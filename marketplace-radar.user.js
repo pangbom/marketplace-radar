@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Marketplace Radar helper
 // @namespace    https://pangbom.github.io/marketplace-radar/
-// @version      1.1.0
+// @version      1.1.1
 // @description  Lets the Marketplace Radar web app search Facebook Marketplace and 20+ European second-hand sites (Bolha, Njuškalo, willhaben, Kleinanzeigen, Subito, Vinted, Wallapop, OLX…) with your own browser, and pre-fills messages to sellers.
 // @author       pangbom
 // @match        https://www.facebook.com/*
@@ -34,6 +34,9 @@
 // @connect      www.leboncoin.fr
 // @connect      www.ebay.de
 // @connect      www.vinted.de
+// @connect      www.vinted.si
+// @connect      www.vinted.lv
+// @connect      www.vinted.ee
 // @connect      www.vinted.fr
 // @connect      www.vinted.it
 // @connect      www.vinted.es
@@ -68,7 +71,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '1.1.0';
+  const VERSION = '1.1.1';
 
   // ---------- storage shared between the app tab and the Facebook tab ----------
   const G = (typeof GM !== 'undefined' && GM && GM.getValue) ? GM : null;
@@ -201,9 +204,10 @@
     leboncoin: { name: 'leboncoin', cc: 'FR', url: (q) => `https://www.leboncoin.fr/recherche?text=${enc(q)}`, parse: parseLeboncoin },
     ebay: { name: 'eBay.de', cc: null, url: (q) => `https://www.ebay.de/sch/i.html?_nkw=${enc(q)}&LH_ItemCondition=3000&_ipg=60`, parse: parseEbay },
   };
-  ['de', 'fr', 'it', 'es', 'pl', 'nl', 'be', 'at', 'cz', 'sk', 'lt', 'lu', 'pt', 'se', 'fi', 'dk', 'ro', 'hu', 'hr', 'gr', 'ie', 'co.uk'].forEach((tld) => {
+  ['si', 'de', 'fr', 'it', 'es', 'pl', 'nl', 'be', 'at', 'cz', 'sk', 'lt', 'lv', 'ee', 'lu', 'pt', 'se', 'fi', 'dk', 'ro', 'hu', 'hr', 'gr', 'ie', 'co.uk'].forEach((tld) => {
     const cc = tld === 'co.uk' ? 'GB' : tld.toUpperCase();
-    SITES['vinted' + cc] = { name: 'Vinted ' + cc, cc, base: 'https://www.vinted.' + tld, url: (q) => `https://www.vinted.${tld}/catalog?search_text=${enc(q)}`, parse: parseVinted };
+    // a Vinted domain shows every listing a buyer in that country can order, from all countries in its shipping group
+    SITES['vinted' + cc] = { name: 'Vinted', cc: null, vinted: true, base: 'https://www.vinted.' + tld, url: (q) => `https://www.vinted.${tld}/catalog?search_text=${enc(q)}`, parse: parseVinted };
   });
 
   function parseStyria(t, s) {
@@ -328,7 +332,11 @@
       const price = ((doc.querySelector(`[data-testid="product-item-id-${id}--price-text"]`) || {}).textContent || '').trim();
       const link = box && box.querySelector('a[href*="/items/"]'); const img = box && box.querySelector('img');
       let href = link ? link.getAttribute('href') : '/items/' + id; if (!href.startsWith('http')) href = s.base + href;
-      return { id, title: el.textContent.trim(), priceText: price, amount: num(price), cur: /£/.test(price) ? 'GBP' : (/zł/.test(price) ? 'PLN' : (/Kč/.test(price) ? 'CZK' : (/Ft/.test(price) ? 'HUF' : (/lei/.test(price) ? 'RON' : (/kr/.test(price) ? ({ SE: 'SEK', DK: 'DKK' })[s.cc] : 'EUR'))))),
+      // the visible "title" is the brand; the real title is in the accessible summary ("Drona DJI mini 2, brand: DJI, …") or the URL slug
+      const summary = box ? [...box.querySelectorAll('span')].map((x) => x.textContent.trim()).find((x) => /, [^,]{2,25}: /.test(x)) : null;
+      const slug = (href.match(/\/items\/\d+-([^/?#]+)/) || [])[1];
+      const title = (summary && summary.match(/^(.*?), [^,]{2,25}: /)[1]) || (slug ? decodeURIComponent(slug).replace(/-/g, ' ') : el.textContent.trim());
+      return { id, title, priceText: price, amount: num(price), cur: /£/.test(price) ? 'GBP' : (/zł/.test(price) ? 'PLN' : (/Kč/.test(price) ? 'CZK' : (/Ft/.test(price) ? 'HUF' : (/lei/.test(price) ? 'RON' : (/kr/.test(price) ? ({ SE: 'SEK', DK: 'DKK' })[s.cc] : 'EUR'))))),
         city: '', img: img ? (img.getAttribute('src') || '') : '', url: href.split('?')[0], created: null };
     }).filter((x) => x.id);
   }
@@ -392,12 +400,16 @@
       if (d.type === 'start') {
         await jset('job:' + d.job.id, d.job);
         await jset('currentJob', d.job.id);
-        await jset('prog:' + d.job.id, { status: 'waiting', done: 0, total: d.job.steps.length });
+        await jset('prog:' + d.job.id, { status: 'waiting', done: 0, total: d.job.steps.length, t: Date.now() });
         active = d.job.id; sentChunks = new Set();
         post({ type: 'started', id: d.job.id });
         poll();
       }
-      if (d.type === 'stop' && d.id) { await jset('stop:' + d.id, true); }
+      if (d.type === 'stop' && d.id) {
+        await jset('stop:' + d.id, true);
+        if (active === d.id) active = null;
+        await store.del('currentJob'); await store.del('prog:' + d.id);
+      }
       if (d.type === 'scrape') {
         // fetch other marketplaces, 4 at a time, and stream results back
         const queue = d.tasks.slice(); let running = 0;
@@ -421,7 +433,13 @@
       const id = await jget('currentJob', null);
       if (!id || active) return;
       const prog = await jget('prog:' + id, null);
-      if (!prog) return;
+      const dead = !prog || ['done', 'stopped', 'error'].includes(prog.status) || Date.now() - (prog.t || 0) > 3 * 60000;
+      if (dead) {
+        // forget an old search instead of waiting for it forever
+        for (let i = 0; i < ((prog && prog.total) || 0); i++) await store.del('res:' + id + ':' + i);
+        await store.del('prog:' + id); await store.del('currentJob'); await store.del('job:' + id);
+        return;
+      }
       active = id; sentChunks = new Set();
       post({ type: 'resume', id, total: prog.total });
       poll();
@@ -484,7 +502,7 @@
       const pending = sessionStorage.getItem('frsPending');
       banner(`<b>Marketplace Radar</b>&nbsp; searching “${escapeHtml(step.q)}” around ${escapeHtml(step.name)} &nbsp;(${idx + 1}/${total}) <button id="frs-stop" style="margin-left:8px;background:#ef4444;color:#fff;border:0;border-radius:6px;padding:4px 10px;cursor:pointer">Stop</button>`);
       stopBtn();
-      await jset('prog:' + jobId, { status: 'running', done: idx, total, current: step.name, q: step.q });
+      await jset('prog:' + jobId, { status: 'running', done: idx, total, current: step.name, q: step.q, t: Date.now() });
 
       if (pending !== String(idx)) {
         sessionStorage.setItem('frsPending', String(idx));
@@ -530,7 +548,7 @@
 
       idx += 1;
       sessionStorage.setItem('frsIdx', String(idx));
-      await jset('prog:' + jobId, { status: idx >= total ? 'done' : 'running', done: idx, total, current: step.name, q: step.q });
+      await jset('prog:' + jobId, { status: idx >= total ? 'done' : 'running', done: idx, total, current: step.name, q: step.q, t: Date.now() });
       if (idx < total) await sleep(1200 + Math.random() * 1600);
     }
     sessionStorage.removeItem('frsw'); sessionStorage.removeItem('frsIdx'); sessionStorage.removeItem('frsPending');

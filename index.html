@@ -40,9 +40,21 @@
     <div class="muted small hint">Opens one small Facebook window while it searches — Facebook only shows listings to a real page.</div>
     <label class="check"><input type="checkbox" id="useOthers"> Other marketplaces in the chosen countries</label>
     <div class="muted small hint">Runs in the background, no windows. <span id="siteList"></span></div>
-    <label class="row">Vinted countries (heavy pages)
-      <select id="vintedMax"><option value="0">none</option><option value="2">2 nearest</option><option value="4">4 nearest</option><option value="8">8 nearest</option></select>
+    <label class="row">Vinted — search as a buyer in
+      <select id="vinted">
+        <option value="SI">Slovenia (its whole shipping group)</option>
+        <option value="FR">France (Western Europe group)</option>
+        <option value="DE">Germany</option>
+        <option value="IT">Italy</option>
+        <option value="PL">Poland</option>
+        <option value="CZ">Czechia</option>
+        <option value="HR">Croatia</option>
+        <option value="SE">Sweden (Nordic group)</option>
+        <option value="GB">United Kingdom</option>
+        <option value="">Don't search Vinted</option>
+      </select>
     </label>
+    <div class="muted small hint">Vinted shows everything buyers in that country can order, from every country in the same shipping group.</div>
     <h3>Where</h3>
     <div class="presets">
       <button type="button" data-preset="all">All Europe</button>
