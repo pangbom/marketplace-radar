@@ -133,7 +133,10 @@
       let need = countries.flatMap((cc) => (GRID.points[cc] || []).map((p) => ({ lat: p[0], lng: p[1], cc })));
       need = need.filter((p) => GRID.centers.some((c) => haversine(p, c) <= 480));
       const own = GRID.centers.filter((c) => countries.includes(c.cc));
-      for (const pool of [own, GRID.centers]) while (need.length) {
+      for (const pool of [own, GRID.centers]) {
+        // foreign centers only for countries that have no search center of their own (e.g. Luxembourg, Bosnia)
+        if (pool !== own) need = need.filter((p) => !own.some((c) => c.cc === p.cc));
+        while (need.length) {
         let best = null, bestScore = -1;
         for (const c of pool) {
           const n = need.filter((p) => haversine(p, c) <= 480).length;
@@ -142,6 +145,7 @@
         }
         if (!best) break;
         set.add(best.name); need = need.filter((p) => haversine(p, best) > 480);
+      }
       }
     }
     return (coverCache[key] = [...set].map((n) => CENTERS[n]));
