@@ -3,151 +3,122 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Marketplace Radar — search all of Europe</title>
+<title>Marketplace Radar</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📡</text></svg>">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.min.css">
-<link rel="stylesheet" href="style.css?v=120">
+<link rel="stylesheet" href="style.css?v=200">
 </head>
 <body>
 <header class="top">
+  <button id="togglePanel" class="ghost mobile-only" title="Searches and settings">☰</button>
   <div class="brand">📡 <span>Marketplace Radar</span></div>
   <form id="searchForm" class="searchbar" autocomplete="off">
-    <input id="q" type="search" placeholder='e.g. +radio +master +pocket -case   ·   "exact phrase"   ·   commas = several searches' aria-label="Search terms">
-    <button id="goBtn" type="submit" class="primary">Search Europe</button>
+    <input id="q" type="search" placeholder='e.g. whoopstor   ·   +radiomaster +pocket -case   ·   "exact phrase"' aria-label="Search">
+    <button id="goBtn" type="submit" class="primary">Search</button>
   </form>
   <nav class="tabs">
-    <button data-view="results" class="on">Results <span id="cntResults" class="pill">0</span></button>
-    <button data-view="saved">Saved <span id="cntSaved" class="pill">0</span></button>
-    <button data-view="watches">Watches <span id="cntWatches" class="pill">0</span></button>
+    <button data-view="results" class="on">Searches</button>
+    <button data-view="saved">Saved items <span id="cntSaved" class="pill">0</span></button>
     <button data-view="settings">Settings</button>
   </nav>
 </header>
-
 <div id="helperNote" class="note hidden"></div>
-<div id="history" class="history"></div>
 <div id="progress" class="progress hidden">
   <div class="bar"><div id="progFill"></div></div>
   <span id="progText"></span>
-  <button id="resumeBtn" class="primary hidden">Resume Facebook search</button>
-  <button id="stopBtn" class="ghost danger">Stop</button>
+  <button id="resumeBtn" class="primary sm hidden">Resume Facebook</button>
+  <button id="stopBtn" class="ghost sm danger">Stop</button>
 </div>
 
 <main>
-  <aside id="filters" class="panel">
-    <h3>Sources</h3>
-    <label class="check"><input type="checkbox" id="useFB"> Facebook Marketplace</label>
-    <div class="muted small hint">Opens one small Facebook window while it searches — Facebook only shows listings to a real page.</div>
-    <label class="check"><input type="checkbox" id="useOthers"> Other marketplaces in the chosen countries</label>
-    <div class="muted small hint">Runs in the background, no windows. <span id="siteList"></span></div>
-    <label class="row">Vinted — search as a buyer in
-      <select id="vinted">
-        <option value="SI">Slovenia (its whole shipping group)</option>
-        <option value="FR">France (Western Europe group)</option>
-        <option value="DE">Germany</option>
-        <option value="IT">Italy</option>
-        <option value="PL">Poland</option>
-        <option value="CZ">Czechia</option>
-        <option value="HR">Croatia</option>
-        <option value="SE">Sweden (Nordic group)</option>
-        <option value="">Don't search Vinted</option>
-      </select>
-    </label>
-    <div class="muted small hint">Vinted shows everything buyers in that country can order, from every country in the same shipping group.</div>
-    <h3>Where</h3>
-    <div class="presets">
-      <button type="button" data-preset="all">All Europe</button>
-      <button type="button" data-preset="eu">EU only</button>
-      <button type="button" data-preset="near">Near home</button>
-      <button type="button" data-preset="none">Clear</button>
-    </div>
-    <div id="countries" class="countries"></div>
-    <label class="row">Coverage
-      <select id="mode">
-        <option value="fast">Fast — fewest search centers</option>
-        <option value="thorough">Thorough — every center (more results for common items)</option>
-      </select>
-    </label>
-    <div id="centerInfo" class="muted small"></div>
-
-    <h3>Match</h3>
-    <label class="check"><input type="checkbox" id="strict" checked> Title must contain all words</label>
-    <div class="muted small hint">Facebook’s search is fuzzy (“hexacharger” also returns Dodge Chargers). This removes the junk. In the search box, <b>+word</b> = must be in the title, <b>-word</b> = must not, <b>"two words"</b> = exact phrase.</div>
-    <label class="row">Exclude words <input id="exclude" placeholder="case, broken, defekt"></label>
-    <div class="row2">
-      <label>Min € <input id="minEur" type="number" min="0" inputmode="numeric"></label>
-      <label>Max € <input id="maxEur" type="number" min="0" inputmode="numeric"></label>
-    </div>
-    <label class="row">Listed within
-      <select id="days"><option value="0">any time</option><option value="1">24 hours</option><option value="7">7 days</option><option value="30">30 days</option></select>
-    </label>
-    <label class="check"><input type="checkbox" id="newest"> Ask Facebook for newest first</label>
-    <label class="row">Depth per center
-      <select id="deep"><option value="0">1 page (fast)</option><option value="2">~3 pages</option><option value="5">~6 pages (slow)</option></select>
-    </label>
-    <label class="check"><input type="checkbox" id="hideSold" checked> Hide sold / pending</label>
-    <label class="check"><input type="checkbox" id="onlyCountries" checked> Only show listings located in the chosen countries</label>
-    <label class="check"><input type="checkbox" id="showGone"> Show listings that disappeared (probably sold/removed)</label>
-    <label class="check"><input type="checkbox" id="onlyNew"> Only show new since last search</label>
-
-    <h3>Also search</h3>
-    <div id="otherSites" class="sites"></div>
+  <aside id="panel" class="panel">
+    <details data-k="searches" open>
+      <summary>My searches <button id="newSearchBtn" class="ghost sm" title="Start a new search">＋ new</button></summary>
+      <div id="searchList" class="searchlist"></div>
+    </details>
+    <div class="panelhead" id="panelTitle">Settings</div>
+    <details data-k="where">
+      <summary>Where <span class="sum" id="whereSum"></span></summary>
+      <div class="presets">
+        <button type="button" data-preset="eu">EU only</button>
+        <button type="button" data-preset="all">All Europe</button>
+        <button type="button" data-preset="near">Near home</button>
+        <button type="button" data-preset="none">None</button>
+      </div>
+      <div id="countries" class="countries"></div>
+    </details>
+    <details data-k="sources">
+      <summary>Sources <span class="sum" id="srcSum"></span></summary>
+      <label class="check"><input type="checkbox" id="fbOn"> Facebook Marketplace</label>
+      <div class="muted small hint" id="fbInfo"></div>
+      <label class="row small">Facebook coverage
+        <select id="mode"><option value="fast">Fast — fewest areas</option><option value="thorough">Thorough — every area (more for common items)</option></select>
+      </label>
+      <label class="check"><input type="checkbox" id="sitesOn"> Other marketplaces in these countries <span class="muted small">(in the background)</span></label>
+      <div id="siteBoxes" class="sites"></div>
+      <label class="row small">Vinted — search as a buyer in
+        <select id="vinted">
+          <option value="SI">Slovenia (its whole shipping group)</option><option value="FR">France (Western Europe group)</option>
+          <option value="DE">Germany</option><option value="IT">Italy</option><option value="PL">Poland</option><option value="CZ">Czechia</option>
+          <option value="HR">Croatia</option><option value="SE">Sweden (Nordic group)</option><option value="">Don't search Vinted</option>
+        </select>
+      </label>
+    </details>
+    <details data-k="filters">
+      <summary>Filters <span class="sum" id="filterSum"></span></summary>
+      <label class="check"><input type="checkbox" id="exact"> Title must contain all words</label>
+      <div class="muted small hint">Sites search loosely (“hexacharger” also finds Dodge Chargers); this removes that. In the search box: +word must be in the title, -word must not, "two words" = exact phrase.</div>
+      <label class="check"><input type="checkbox" id="hideGone"> Hide sold, reserved and removed listings</label>
+      <div class="row2"><label>Min € <input id="minEur" type="number" min="0" inputmode="numeric"></label><label>Max € <input id="maxEur" type="number" min="0" inputmode="numeric"></label></div>
+      <label class="row small">Listed within <select id="days"><option value="0">any time</option><option value="1">24 hours</option><option value="7">7 days</option><option value="30">30 days</option></select></label>
+    </details>
+    <details data-k="manual">
+      <summary>Open on a site yourself</summary>
+      <div id="otherSites" class="sites links"></div>
+    </details>
+    <button id="makeDefault" class="ghost sm hidden" title="Use these settings for every new search">Use these settings for new searches</button>
   </aside>
 
   <section id="view-results" class="view">
     <div class="toolbar">
-      <span id="resultsInfo" class="muted"></span>
+      <div class="curhead"><span id="curTitle" class="curtitle"></span> <span id="curMeta" class="muted small"></span></div>
+      <button id="refreshBtn" class="primary sm hidden" title="Search again now">↻ Refresh</button>
       <span class="spacer"></span>
-      <label>Source <select id="source"><option value="all">All sources</option></select></label>
-      <label>Sort <select id="sort">
-        <option value="eur">Price ↑</option><option value="-eur">Price ↓</option>
-        <option value="dist">Distance from home</option><option value="new">Newest</option><option value="rel">Facebook order</option>
-      </select></label>
-      <button id="saveWatch" class="ghost" title="Save this search so you can re-run it in one click">☆ Save as watch</button>
-      <button id="exportCsv" class="ghost">Export CSV</button>
-      <button id="clearResults" class="ghost">Clear</button>
-      <button id="toggleFilters" class="ghost mobile-only">Filters</button>
-      <button id="toggleMap" class="ghost mobile-only">Map</button>
+      <label class="small">Sort <select id="sort"><option value="eur">Price ↑</option><option value="-eur">Price ↓</option><option value="dist">Distance from home</option><option value="new">Newest</option><option value="rel">Site order</option></select></label>
+      <button id="exportCsv" class="ghost sm">CSV</button>
+      <button id="toggleMap" class="ghost sm mobile-only">Map</button>
     </div>
+    <div id="statusLine" class="statusline"></div>
+    <div id="filterInfo" class="filterinfo muted small"></div>
     <div class="split">
       <div id="list" class="list"></div>
-      <div id="mapWrap" class="mapwrap"><div id="map"></div>
-        <label class="maptoggle"><input type="checkbox" id="showCircles"> show search areas</label>
-      </div>
+      <div id="mapWrap" class="mapwrap"><div id="map"></div><label class="maptoggle"><input type="checkbox" id="showAreas"> Facebook areas</label></div>
     </div>
   </section>
 
   <section id="view-saved" class="view hidden">
-    <div class="toolbar"><span class="muted">Items you starred. Kept until you remove them.</span></div>
+    <div class="toolbar"><span class="muted">Listings you starred, from any search. Kept until you remove them.</span></div>
     <div id="savedList" class="list grid"></div>
-  </section>
-
-  <section id="view-watches" class="view hidden">
-    <div class="toolbar">
-      <span class="muted">Saved searches. “Check all” runs them in one go and marks what’s new.</span>
-      <span class="spacer"></span>
-      <button id="runAllWatches" class="primary">Check all watches</button>
-    </div>
-    <div id="watchList" class="watchlist"></div>
   </section>
 
   <section id="view-settings" class="view hidden">
     <div class="settings">
       <h3>Home</h3>
-      <label class="row">Home town (for distance) <input id="homeName" placeholder="Bovec, Slovenia"></label>
+      <label class="row">Home town (for distances) <input id="homeName" placeholder="Bovec, Slovenia"></label>
       <div class="muted small" id="homeCoords"></div>
       <label class="row">Ship to (used in messages) <input id="shipTo" placeholder="Slovenia"></label>
       <label class="row">Your name (signature, optional) <input id="sigName" placeholder="Johannes"></label>
       <h3>Message templates</h3>
-      <p class="muted small">Use {title}, {price}, {shipto} and {name}. The language is picked from the seller’s country; edit any of them.</p>
+      <p class="muted small">Use {title}, {price}, {shipto} and {name}. The language is picked from the seller’s country.</p>
       <div id="tplEditor"></div>
       <h3>Helper</h3>
       <div id="helperStatus" class="muted"></div>
-      <p><a href="marketplace-radar.user.js">Install / update the helper userscript</a> · <a href="https://github.com/pangbom/marketplace-radar#install" target="_blank" rel="noopener">install guide</a></p>
+      <p><a href="marketplace-radar.user.js">Install / update the helper</a> · <a href="https://github.com/pangbom/marketplace-radar#install" target="_blank" rel="noopener">install guide</a></p>
       <h3>Data</h3>
-      <button id="demoBtn" class="ghost">Load demo results</button>
-      <button id="wipeBtn" class="ghost danger">Delete all saved data</button>
+      <p class="muted small">Everything is stored in this browser only.</p>
+      <button id="wipeBtn" class="ghost danger">Delete all searches and data</button>
     </div>
   </section>
 </main>
@@ -157,20 +128,17 @@
     <h3 id="mTitle">Message seller</h3>
     <div class="row2"><label>Language <select id="mLang"></select></label></div>
     <textarea id="mText" rows="6"></textarea>
-    <p class="muted small" id="mHint">Opens the listing on Facebook and fills in the message. You check it and press Send yourself.</p>
-    <div class="actions">
-      <button id="mCopy" class="ghost">Copy</button>
-      <button id="mCancel" class="ghost">Cancel</button>
-      <button id="mOpen" class="primary">Open &amp; fill on Facebook</button>
-    </div>
+    <p class="muted small" id="mHint"></p>
+    <div class="actions"><button id="mCopy" class="ghost">Copy</button><button id="mCancel" class="ghost">Cancel</button><button id="mOpen" class="primary">Open</button></div>
   </div>
 </div>
 <div id="toast" class="toast hidden"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.min.js"></script>
-<script src="grid.js?v=120"></script>
-<script src="templates.js?v=120"></script>
-<script src="app.js?v=120"></script>
+<script src="grid.js?v=200"></script>
+<script src="templates.js?v=200"></script>
+<script src="sources.js?v=200"></script>
+<script src="app.js?v=200"></script>
 </body>
 </html>

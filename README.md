@@ -8,17 +8,15 @@ It works in **Safari, Chrome, Edge and Firefox**. The searches run in your own b
 
 ## What it does
 
-- **Other marketplaces in the background.** For every country you pick, the helper also searches that country's main classifieds site in the background, with no extra windows. Those results go into the same list and map, with a source label and filter.
-
-- **One search, whole of Europe.** 37 countries (the UK is left out) are covered by 20 search centers, each searched at the maximum 500 km radius. Pick countries or use the presets (All Europe / EU only / Near home). "Thorough" mode uses all 61 centers to get more results for common items.
-- **Search syntax.** `+radio +master +pocket` means each word must be in the title, `-case` means it must not be, and `"two words"` is an exact phrase. Commas run several searches at once.
-- **Each search keeps its own results.** A new keyword shows only its own results. Earlier searches stay cached as chips above the list and open in one click. Running a search again refreshes it, and listings that no longer show up get a "gone?" badge and are hidden as probably sold or removed.
-- **Exact title match.** Facebook's search is fuzzy, so "hexacharger" also returns Dodge Chargers. Radar keeps only listings whose title contains your words. It handles spacing and accents, so "hexa charger" matches "HexaCharger".
-- **Map + list.** Every listing appears on a map, with distance from your home town, price converted to €, and listing age.
-- **Message sellers in their language.** Templates come in 24 languages. Pressing Message opens the listing and fills in the message box, and you press Send yourself.
-- **Watches.** Save a search and later "Check all watches" in one click. Listings you haven't seen before get a "new" badge.
-- **Saved items, hide, CSV export, price/age filters, exclude words.**
-- **Quick links** to search the same term on Bolha, Njuškalo, willhaben, Kleinanzeigen, Subito, Vinted, Marktplaats, leboncoin, Wallapop, OLX, Bazoš, Blocket, Tradera, DBA, FINN, Tori and eBay.
+- **Saved searches.** Every search stays in "My searches" on the left until you delete it. Open one to see its cached results instantly, or press ↻ to refresh it. Listings that are new since the last run are marked "new". Listings that no longer show up are treated as sold or removed and hidden.
+- **Facebook Marketplace across Europe.** EU countries by default, covered by 500 km search areas (Facebook's maximum). This runs in one small Facebook window.
+- **The main second-hand site of every chosen country, in the background:** Bolha, Njuškalo, willhaben, Kleinanzeigen, Subito, Marktplaats, 2dehands, Wallapop, OLX (PL/RO/BG/PT), Bazoš (CZ/SK), Blocket, FINN, DBA, Tori, Jófogás, leboncoin, eBay.de and Vinted (searched as a buyer in Slovenia's shipping group by default).
+- **A status line per site** shows what each site returned, or why it couldn't be read. ↗ opens the same search on that site.
+- **Search syntax:** `+word` must be in the title, `-word` must not, `"two words"` is an exact phrase. Without any `+`, all words are required.
+- **Filters with an explanation.** You always see how many listings are hidden and why ("3 over max price"), and you can show them anyway.
+- **Map and list**, distance from home, prices converted to €, listing age.
+- **Message sellers** with templates in 24 languages. On Facebook the message box is filled in for you; on other sites the message is copied for you to paste.
+- **Saved items** (starred listings), CSV export.
 
 ## Install
 
@@ -55,6 +53,7 @@ Everything (results, watches, saved items, settings) is stored in your browser o
 ## Development
 
 - `index.html`, `app.js`, `style.css`, `templates.js`: the web app (static, GitHub Pages).
+- `sources.js`: how each marketplace is searched and parsed. The helper only fetches the page, so a site that changes is fixed here without a helper update.
 - `grid.js`: search centers (Facebook city slug or city ID), sample towns per country, per-country cover. Regenerate with `python3 tools/grid.py`, then rebuild `grid.js`.
 - `marketplace-radar.user.js`: the helper. It works as a bridge on the app page, and as worker + message pre-fill on facebook.com.
 - `tests/e2e.py`: Playwright end-to-end test with a mocked Facebook.
