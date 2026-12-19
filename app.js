@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const GRID = window.FRS_GRID, TPL = window.FRS_TEMPLATES, CC_LANG = window.FRS_CC_LANG;
-  const { SOURCES, runSource } = window.FRS_SOURCES;
+  const { SOURCES, runSource, parsePage } = window.FRS_SOURCES;
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -20,7 +20,8 @@
   const DEFAULT_SEARCH = () => ({ countries: GRID.eu.filter((cc) => GRID.names[cc]), mode: 'fast', fb: true, sites: true, vinted: 'SI', off: [],
     filters: { exact: true, hideGone: true, minEur: '', maxEur: '', days: '0' } });
   const G = Object.assign({ home: { name: 'Bovec, Slovenia', lat: 46.338, lng: 13.552 }, shipTo: 'Slovenia', sigName: '', templates: {}, sort: 'eur', source: 'all', showAreas: false, defaults: DEFAULT_SEARCH() }, LS.get('settings', {}));
-  const saveG = () => LS.set('settings', G);
+  const saveG = () => LS.set('settings', Object.assign({}, G, { source: 'all' }));
+  G.source = 'all';
   let searches = LS.get('searches', []);
   const saveSearches = () => LS.set('searches', searches);
   let starred = LS.get('starred', {});
@@ -145,7 +146,7 @@
     return s;
   }
   const cur = () => searches.find((s) => s.id === openId) || null;
-  function openSearch(id) { openId = id; LS.set('open', id); showAll = false; const s = cur(); if (s) { $('#q').value = s.query; } renderAll(); }
+  function openSearch(id) { openId = id; LS.set('open', id); showAll = false; G.source = 'all'; const s = cur(); if (s) { $('#q').value = s.query; } renderAll(); }
   function deleteSearch(id) {
     searches = searches.filter((s) => s.id !== id); saveSearches(); LS.del(resKey(id));
     if (openId === id) openSearch(searches[0] ? searches[0].id : null); else renderSearchList();
@@ -187,6 +188,13 @@
     });
   }
 
+  function fbUrl(st) {
+    const u = new URL('https://www.facebook.com/marketplace/' + encodeURIComponent(st.loc) + '/search/');
+    u.searchParams.set('query', st.q); u.searchParams.set('radius', '500'); u.searchParams.set('exact', 'false');
+    return u.toString();
+  }
+  const extraTerms = (s) => String(s.extra || '').split(',').map((x) => x.trim()).filter(Boolean);
+
   // ---------------- running a search
   let run = null;
   let lastFbAt = 0;
@@ -196,31 +204,36 @@
     if (helper < '2.0.0') { renderHelperNote(); toast('Update the helper first (yellow box at the top)'); return; }
     if (run) { toast('A search is already running — wait or press Stop'); return; }
     if (!s.countries.length) { toast('Pick at least one country under “Where”'); return; }
-    const text = parseQuery(s.query).searchText || s.query;
-    const steps = s.fb ? centersFor(s.countries, s.mode).map((c) => ({ q: text, name: c.name, cc: c.cc, loc: c.loc, lat: c.lat, lng: c.lng, radius: 500 })) : [];
-    const tasks = sourcesFor(s);
+    const texts = [...new Set([parseQuery(s.query).searchText || s.query].concat(extraTerms(s)))];
+    const fbSteps = s.fb ? texts.flatMap((q) => centersFor(s.countries, s.mode).map((c) => ({ type: 'fb', q, name: c.name, cc: c.cc, loc: c.loc, lat: c.lat, lng: c.lng, radius: 500 }))) : [];
+    fbSteps.forEach((st) => { st.url = fbUrl(st); });
+    const srcs = sourcesFor(s);
+    const pageSteps = srcs.filter((k) => SOURCES[k].via === 'page').flatMap((k) => texts.map((q) => ({ type: 'page', key: k, q, name: SOURCES[k].name, capture: SOURCES[k].capture, url: SOURCES[k].url(q, { vinted: s.vinted }) })));
+    const steps = fbSteps.concat(pageSteps);
+    const tasks = srcs.filter((k) => SOURCES[k].via !== 'page').flatMap((k) => texts.map((q) => ({ key: k, q })));
     if (!steps.length && !tasks.length) { toast('No sources are switched on for this search'); return; }
     const prev = getRes(sid);
     Object.values(prev).forEach((r) => { r.isNew = false; }); putRes(sid, prev); // "new" = new since this run started
-    run = { sid, fbJob: steps.length ? 'j' + Date.now().toString(36) : null, steps, fbDone: !steps.length, fbCount: 0, tasks, siteDone: 0, seen: new Set(), ok: new Set(), prevIds: new Set(Object.keys(prev)), startedAt: Date.now() };
+    run = { sid, fbJob: steps.length ? 'j' + Date.now().toString(36) : null, steps, fbDone: !steps.length, fbCount: 0, tasks, siteDone: 0, seen: new Set(), ok: new Set(), failed: {}, prevIds: new Set(Object.keys(prev)), startedAt: Date.now() };
     s.status = {}; s.running = true; saveSearches();
     if (steps.length) {
       post({ type: 'start', job: { id: run.fbJob, steps, deep: 0 } });
       openFbWindow(run.fbJob, 0);
-      s.status.fb = { name: 'Facebook', areas: 0, total: steps.length, n: 0 };
+      if (fbSteps.length) s.status.fb = { name: 'Facebook', areas: 0, total: fbSteps.length, n: 0 };
     }
     const queue = tasks.slice(); let active = 0;
     const pump = () => {
       while (active < 4 && queue.length && run && run.sid === sid) {
-        const key = queue.shift(); active++;
-        runSource(key, text, { vinted: s.vinted }, helperFetch).then((info) => { active--; onSiteResult(sid, info); pump(); });
+        const t = queue.shift(); active++;
+        runSource(t.key, t.q, { vinted: s.vinted }, helperFetch).then((info) => { active--; onSiteResult(sid, info, true); pump(); });
       }
     };
     pump();
     renderAll();
   }
   function openFbWindow(id, from) {
-    const w = window.open('https://www.facebook.com/marketplace/?radar=' + id + '#frsw=' + id + (from ? '&from=' + from : ''), 'frs-worker', 'popup,width=460,height=420,left=30,top=60');
+    const st = run && run.steps[from || 0];
+    const w = window.open((st ? st.url : 'https://www.facebook.com/marketplace/') + '#frsw=' + id + '&i=' + (from || 0), 'frs-worker', 'popup,width=520,height=520,left=30,top=60');
     if (!w) toast('Allow pop-ups for this page so the Facebook search can start', 7000);
     lastFbAt = Date.now();
   }
@@ -236,9 +249,9 @@
     if (prev && prev.lat != null && r.lat == null) { r.lat = prev.lat; r.lng = prev.lng; r.cc = r.cc || prev.cc; }
     res[l.id] = r;
   }
-  function onSiteResult(sid, info) {
+  function onSiteResult(sid, info, counted) {
     if (!run || run.sid !== sid) return;
-    run.siteDone++;
+    if (counted) run.siteDone++;
     const s = searches.find((x) => x.id === sid); if (!s) return;
     const res = getRes(sid);
     (info.listings || []).forEach((l, i) => {
@@ -246,8 +259,11 @@
       const p = countryPoint(l.cc) || G.home;
       mergeListing(res, l, { cityName: l.city, clat: p.lat, clng: p.lng, rank: 1000 + i });
     });
+    const prevSt = s.status[info.key];
     if (!info.error) run.ok.add(info.key);
-    s.status[info.key] = { name: info.name, n: (info.listings || []).length, error: info.error || null, url: info.url, http: info.status, bytes: info.bytes, pageTitle: info.pageTitle };
+    const n = (prevSt ? prevSt.n : 0) + (info.listings || []).length;
+    const okAny = run.ok.has(info.key);
+    s.status[info.key] = { name: info.name, n, error: okAny ? null : (info.error || null), url: (prevSt && prevSt.url) || info.url, http: info.status, bytes: info.bytes, pageTitle: info.pageTitle };
     putRes(sid, res); saveSearches();
     if (sid === openId) renderResults();
     renderProgress(); maybeFinish();
@@ -260,17 +276,20 @@
     run.fbCount = p.done || 0;
     if (d.chunks && d.chunks.length) {
       const res = getRes(run.sid);
+      const pageInfos = [];
       d.chunks.forEach((c) => {
+        if (c.page) { pageInfos.push(Object.assign(parsePage(c.page.key, c.page, { vinted: s.vinted }), c.error ? { error: c.error } : {})); return; }
         (c.listings || []).forEach((l, i) => {
           run.seen.add(l.id);
           mergeListing(res, Object.assign({}, l, { src: 'fb', srcName: 'Facebook', srcDom: l.src === 'dom' }), { cityName: l.cityName || l.city, clat: c.lat, clng: c.lng, centerCC: c.cc, rank: c.step * 100 + i });
         });
       });
       putRes(run.sid, res);
+      pageInfos.forEach((info) => onSiteResult(run.sid, info, false));
     }
-    s.status.fb = Object.assign(s.status.fb || { name: 'Facebook', total: run.steps.length }, { areas: run.fbCount });
+    if (s.status.fb) s.status.fb.areas = Math.min(run.fbCount, s.status.fb.total);
     if (p.status === 'error' && p.error === 'not_logged_in') { s.status.fb.error = 'not logged in to Facebook in this browser'; run.fbDone = true; }
-    if (p.status === 'done' || p.status === 'stopped') { run.fbDone = true; if (p.status === 'done') run.ok.add('fb'); }
+    if (p.status === 'done' || p.status === 'stopped') { run.fbDone = true; if (p.status === 'done' && s.status.fb) run.ok.add('fb'); }
     saveSearches();
     if (run.sid === openId && d.chunks && d.chunks.length) renderResults();
     renderProgress(); maybeFinish();
@@ -352,12 +371,14 @@
     $('#countries').innerHTML = Object.entries(GRID.regions).map(([reg, ccs]) => `<div class="region"><div class="rname">${reg}</div>${ccs.filter((cc) => GRID.names[cc]).map((cc) =>
       `<label class="chip ${ss.countries.includes(cc) ? 'on' : ''}" title="${esc(GRID.names[cc])}"><input type="checkbox" value="${cc}" ${ss.countries.includes(cc) ? 'checked' : ''}>${flag(cc)} ${cc}</label>`).join('')}</div>`).join('');
     $('#whereSum').textContent = ss.countries.length + ' countries';
+    $('#extra').value = ss.extra || ''; $('#extraRow').classList.toggle('hidden', !s);
     $('#mode').value = ss.mode; $('#fbOn').checked = ss.fb; $('#sitesOn').checked = ss.sites; $('#vinted').value = ss.vinted || '';
     const f = ss.filters; $('#exact').checked = f.exact; $('#hideGone').checked = f.hideGone; $('#minEur').value = f.minEur; $('#maxEur').value = f.maxEur; $('#days').value = f.days;
     const fsum = []; if (f.minEur !== '') fsum.push('≥ €' + f.minEur); if (f.maxEur !== '') fsum.push('≤ €' + f.maxEur); if (+f.days) fsum.push(f.days + ' d'); if (!f.exact) fsum.push('loose words');
     $('#filterSum').textContent = fsum.join(' · ') || 'none';
     const n = centersFor(ss.countries, ss.mode).length;
-    $('#fbInfo').textContent = ss.fb ? `${n} areas of 500 km · about ${Math.max(1, Math.ceil(n * 5.5 / 60))} min · opens one small window` : 'off';
+    const terms = 1 + extraTerms(ss).length;
+    $('#fbInfo').textContent = ss.fb ? `${n} areas of 500 km${terms > 1 ? ' × ' + terms + ' terms' : ''} · about ${Math.max(1, Math.ceil(n * terms * 4 / 60))} min · runs in one small window` : 'off';
     const srcs = Object.keys(SOURCES).filter((k) => { const x = SOURCES[k]; return x.vinted ? !!ss.vinted : x.needs ? ss.countries.includes(x.needs) : ss.countries.includes(x.cc); });
     $('#siteBoxes').innerHTML = srcs.length ? srcs.map((k) => `<label class="chip ${ss.off.includes(k) ? '' : 'on'}"><input type="checkbox" data-site="${k}" ${ss.off.includes(k) ? '' : 'checked'}>${esc(SOURCES[k].name)}</label>`).join('') : '<span class="muted small">No other sites for these countries.</span>';
     $('#siteBoxes').classList.toggle('dim', !ss.sites);
@@ -427,7 +448,7 @@
     const total = run.steps.length + run.tasks.length, done = run.fbCount + run.siteDone;
     $('#progress').classList.remove('hidden');
     $('#progFill').style.width = (total ? 100 * done / total : 0) + '%';
-    const parts = []; if (run.steps.length) parts.push(`Facebook ${run.fbCount}/${run.steps.length} areas`); if (run.tasks.length) parts.push(`other sites ${run.siteDone}/${run.tasks.length}`);
+    const parts = []; if (run.steps.length) parts.push(`search window ${run.fbCount}/${run.steps.length} pages`); if (run.tasks.length) parts.push(`background sites ${run.siteDone}/${run.tasks.length}`);
     $('#progText').textContent = parts.join(' · ') + (label ? ' · ' + label : '');
     renderSearchList();
   }
@@ -528,6 +549,7 @@
     panelChanged();
   }));
   $('#mode').addEventListener('change', (e) => { editTarget().mode = e.target.value; panelChanged(); });
+  $('#extra').addEventListener('change', (e) => { editTarget().extra = e.target.value; saveTarget(); renderPanel(); });
   $('#vinted').addEventListener('change', (e) => { editTarget().vinted = e.target.value; panelChanged(); });
   $('#fbOn').addEventListener('change', (e) => { editTarget().fb = e.target.checked; panelChanged(); });
   $('#sitesOn').addEventListener('change', (e) => { editTarget().sites = e.target.checked; panelChanged(); });

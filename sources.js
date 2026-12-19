@@ -4,7 +4,7 @@
 (function () {
   'use strict';
   const parseHTML = (t) => new DOMParser().parseFromString(t, 'text/html');
-  const nextData = (t) => { const m = t.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/); return m ? JSON.parse(m[1]) : null; };
+  const nextData = (t) => { const m = t.match(/<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/); return m ? JSON.parse(m[1]) : null; };
   const findFirst = (o, test) => { let hit = null; (function w(x) { if (hit || !x || typeof x !== 'object') return; if (test(x)) { hit = x; return; } for (const k in x) w(x[k]); })(o); return hit; };
   const num = (s) => { if (s == null) return null; if (typeof s === 'number') return s; let t = String(s).replace(/[^\d.,]/g, ''); if (!t) return null; if (/,\d{1,2}$/.test(t)) t = t.replace(/\./g, '').replace(',', '.'); else t = t.replace(/[.,](?=\d{3}(\D|$))/g, '').replace(',', '.'); const v = parseFloat(t); return isNaN(v) ? null : v; };
   const enc = encodeURIComponent;
@@ -172,9 +172,9 @@
     dba: { name: 'DBA', cc: 'DK', url: (q) => `https://www.dba.dk/recommerce/forsale/search?q=${enc(q)}`, parse: parseRecommerce },
     tori: { name: 'Tori', cc: 'FI', url: (q) => `https://www.tori.fi/recommerce/forsale/search?q=${enc(q)}`, parse: parseRecommerce },
     jofogas: { name: 'Jófogás', cc: 'HU', url: (q) => `https://www.jofogas.hu/magyarorszag?q=${enc(q)}`, parse: parseJofogas },
-    leboncoin: { name: 'leboncoin', cc: 'FR', url: (q) => `https://www.leboncoin.fr/recherche?text=${enc(q)}`, parse: parseLeboncoin },
+    leboncoin: { name: 'leboncoin', cc: 'FR', via: 'page', capture: 'next', url: (q) => `https://www.leboncoin.fr/recherche?text=${enc(q)}`, parse: parseLeboncoin },
     ebay: { name: 'eBay.de', cc: null, needs: 'DE', url: (q) => `https://www.ebay.de/sch/i.html?_nkw=${enc(q)}&LH_ItemCondition=3000&_ipg=60`, parse: parseEbay },
-    vinted: { name: 'Vinted', cc: null, vinted: true, url: (q, o) => `https://www.vinted.${VINTED_TLD[o.vinted] || 'si'}/catalog?search_text=${enc(q)}`, parse: parseVinted },
+    vinted: { name: 'Vinted', cc: null, vinted: true, via: 'page', capture: 'vinted', url: (q, o) => `https://www.vinted.${VINTED_TLD[o.vinted] || 'si'}/catalog?search_text=${enc(q)}`, parse: parseVinted },
   };
 
   // Run one source: fetch through the helper, parse, and report what happened (for the status line).
@@ -195,5 +195,16 @@
     info.listings = list.filter((l) => l && l.id && l.title).map((l) => Object.assign({ cc: s.cc }, l, { desc: String(l.desc || '').slice(0, 600), id: key + ':' + l.id, src: key, srcName: s.name }));
     return info;
   }
-  window.FRS_SOURCES = { SOURCES, VINTED_TLD, runSource };
+  // a page read by the helper's search window (sites that refuse background fetches)
+  function parsePage(key, page, opts) {
+    const s = SOURCES[key];
+    const base = key === 'vinted' ? `https://www.vinted.${VINTED_TLD[opts.vinted] || 'si'}` : s.base;
+    const info = { key, name: s.name, url: page.url, status: 200, bytes: (page.html || '').length, pageTitle: page.title || '', at: Date.now() };
+    let list = null;
+    try { list = s.parse(page.html || '', Object.assign({}, s, { base })); } catch (e) { return Object.assign(info, { error: 'unreadable page (' + e.message + ')', listings: [] }); }
+    if (list == null) return Object.assign(info, { error: 'blocked or page changed', listings: [] });
+    info.listings = list.filter((l) => l && l.id && l.title).map((l) => Object.assign({ cc: s.cc }, l, { desc: String(l.desc || '').slice(0, 600), id: key + ':' + l.id, src: key, srcName: s.name }));
+    return info;
+  }
+  window.FRS_SOURCES = { SOURCES, VINTED_TLD, runSource, parsePage };
 })();

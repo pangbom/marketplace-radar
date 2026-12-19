@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.min.css">
-<link rel="stylesheet" href="style.css?v=202">
+<link rel="stylesheet" href="style.css?v=210">
 </head>
 <body>
 <header class="top">
@@ -39,6 +39,8 @@
       <div id="searchList" class="searchlist"></div>
     </details>
     <div class="panelhead" id="panelTitle">Settings</div>
+    <label class="row small" id="extraRow">Also search for <input id="extra" placeholder="e.g. vifly, whoop stor">
+      <span class="muted small">Facebook and others miss some listings for a word; these are searched too, and the results still have to match your search.</span></label>
     <details data-k="where">
       <summary>Where <span class="sum" id="whereSum"></span></summary>
       <div class="presets">
@@ -56,7 +58,7 @@
       <label class="row small">Facebook coverage
         <select id="mode"><option value="fast">Fast — fewest areas</option><option value="thorough">Thorough — every area (more for common items)</option></select>
       </label>
-      <label class="check"><input type="checkbox" id="sitesOn"> Other marketplaces in these countries <span class="muted small">(in the background)</span></label>
+      <label class="check"><input type="checkbox" id="sitesOn"> Other marketplaces in these countries <span class="muted small">(in the background; Vinted and leboncoin use the search window)</span></label>
       <div id="siteBoxes" class="sites"></div>
       <label class="row small">Vinted — search as a buyer in
         <select id="vinted">
@@ -136,9 +138,9 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.min.js"></script>
-<script src="grid.js?v=202"></script>
-<script src="templates.js?v=202"></script>
-<script src="sources.js?v=202"></script>
-<script src="app.js?v=202"></script>
+<script src="grid.js?v=210"></script>
+<script src="templates.js?v=210"></script>
+<script src="sources.js?v=210"></script>
+<script src="app.js?v=210"></script>
 </body>
 </html>

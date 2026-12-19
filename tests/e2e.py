@@ -40,6 +40,9 @@ def fb_route(route):
     if m: return route.fulfill(status=200, content_type='text/html', body=fb_page(m.group(1)))
     if p.startswith('/marketplace/item/'): return route.fulfill(status=200, content_type='text/html', body=ITEM)
     return route.fulfill(status=200, content_type='text/html', body='<html><body>FB</body></html>')
+VINTED = '''<html><body><div data-testid="grid-item"><a href="/items/555-vifly-whoopstor-3-charger">x</a><span>Vifly WhoopStor 3 charger, brand: Vifly, condition: Good, 22 €</span>
+<p data-testid="product-item-id-555--description-title">Vifly</p><span data-testid="product-item-id-555--price-text">€22.00</span></div></body></html>'''
+def vinted_route(route): route.fulfill(status=200, content_type='text/html', body=VINTED)
 def cdn_route(route):
     m = {'leaflet.min.js': NM + '/leaflet/dist/leaflet.js', 'leaflet.min.css': NM + '/leaflet/dist/leaflet.css', 'leaflet.markercluster.min.js': NM + '/leaflet.markercluster/dist/leaflet.markercluster.js',
          'MarkerCluster.min.css': NM + '/leaflet.markercluster/dist/MarkerCluster.css', 'MarkerCluster.Default.min.css': NM + '/leaflet.markercluster/dist/MarkerCluster.Default.css'}
@@ -48,7 +51,7 @@ def cdn_route(route):
     route.fulfill(status=404, body='')
 def photon(route):
     route.fulfill(status=200, content_type='application/json', body=json.dumps({"features": [{"geometry": {"coordinates": [14.5, 46.05]}, "properties": {"countrycode": "si"}}]}))
-INIT = '''(()=>{ if(!/facebook\\.com$|^127\\.0\\.0\\.1$/.test(location.hostname)) return;
+INIT = '''(()=>{ if(!/facebook\\.com$|^127\\.0\\.0\\.1$|vinted\\.si$/.test(location.hostname)) return;
 window.GM={getValue:(k)=>window.__gm('get',k,null),setValue:(k,v)=>window.__gm('set',k,v),deleteValue:(k)=>window.__gm('del',k,null),
  xmlHttpRequest:(o)=>{ window.__gmx(o.url).then(r=>o.onload({status:r.status,responseText:r.text,finalUrl:o.url})); }};
 const run=()=>{ %s };
@@ -70,7 +73,7 @@ with sync_playwright() as pw:
     ctx.expose_binding('__gm', gm); ctx.expose_binding('__gmx', gmx)
     ctx.add_init_script(INIT)
     ctx.route('https://www.facebook.com/**', fb_route); ctx.route('https://cdnjs.cloudflare.com/**', cdn_route)
-    ctx.route('https://photon.komoot.io/**', photon)
+    ctx.route('https://photon.komoot.io/**', photon); ctx.route('https://www.vinted.si/**', vinted_route)
     ctx.route('https://api.frankfurter.app/**', lambda r: r.fulfill(status=200, content_type='application/json', body='{"rates":{"PLN":4.25}}'))
     ctx.route('https://*.tile.openstreetmap.org/**', lambda r: r.fulfill(status=200, content_type='image/gif', body=b'GIF89a\x01\x00\x01\x00\x00\x00\x00;'))
     page = ctx.new_page()
@@ -92,7 +95,7 @@ with sync_playwright() as pw:
     print('status:', page.text_content('#statusLine'))
     print('filter:', page.text_content('#filterInfo'))
     assert 'Samsung charger' not in titles and 'Polnilec za baterije' not in titles
-    assert {'VIFLY WhoopStor 3 charger', 'Vifly Whoopstor 3', 'Whoopstor V3 lader'} <= set(titles), 'missing sources'
+    assert {'VIFLY WhoopStor 3 charger', 'Vifly Whoopstor 3', 'Whoopstor V3 lader', 'Vifly WhoopStor 3 charger'} <= set(titles), 'missing sources'
     assert 'Kleinanzeigen' in page.text_content('#statusLine')
     # saved search list
     print('search list:', page.text_content('#searchList').strip()[:100])
@@ -113,6 +116,7 @@ with sync_playwright() as pw:
     FB[:] = [l for l in FB if l['id'] != '1003']
     page.click('#refreshBtn')
     wait_done(page)
+    page.wait_for_timeout(500)
     t3 = page.eval_on_selector_all('#list .card .title', 'e=>e.map(x=>x.textContent)')
     print('after removal:', t3, '|', page.text_content('#filterInfo'))
     assert 'Whoopstor V3 + batteries' not in t3 and 'sold or removed' in page.text_content('#filterInfo')

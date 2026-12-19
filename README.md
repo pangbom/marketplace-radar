@@ -9,8 +9,9 @@ It works in **Safari, Chrome, Edge and Firefox**. The searches run in your own b
 ## What it does
 
 - **Saved searches.** Every search stays in "My searches" on the left until you delete it. Open one to see its cached results instantly, or press ↻ to refresh it. Listings that are new since the last run are marked "new". Listings that no longer show up are treated as sold or removed and hidden.
-- **Facebook Marketplace across Europe.** EU countries by default, covered by 500 km search areas (Facebook's maximum). This runs in one small Facebook window.
+- **Facebook Marketplace across Europe.** EU countries by default, covered by 500 km search areas (Facebook's maximum). This runs in one small search window, which also visits Vinted and leboncoin since those refuse background requests.
 - **The main second-hand site of every chosen country, in the background:** Bolha, Njuškalo, willhaben, Kleinanzeigen, Subito, Marktplaats, 2dehands, Wallapop, OLX (PL/RO/BG/PT), Bazoš (CZ/SK), Blocket, FINN, DBA, Tori, Jófogás, leboncoin, eBay.de and Vinted (searched as a buyer in Slovenia's shipping group by default).
+- **Also search for:** Facebook's search misses some listings, for example "whoopstor" doesn't find a listing titled "Vifly Whoopstor 3" while "vifly" does. Each saved search can list extra words; Radar searches them too and still only shows listings matching the main search.
 - **A status line per site** shows what each site returned, or why it couldn't be read. ↗ opens the same search on that site.
 - **Search syntax:** `+word` must be in the title, `-word` must not, `"two words"` is an exact phrase. Without any `+`, all words are required.
 - **Filters with an explanation.** You always see how many listings are hidden and why ("3 over max price"), and you can show them anyway.

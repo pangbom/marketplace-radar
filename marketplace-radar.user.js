@@ -1,11 +1,13 @@
 // ==UserScript==
 // @name         Marketplace Radar helper
 // @namespace    https://pangbom.github.io/marketplace-radar/
-// @version      2.0.0
+// @version      2.1.0
 // @description  Lets the Marketplace Radar web app search Facebook Marketplace and 20+ European second-hand sites from your own browser (fetches their public search pages), and pre-fills messages to sellers.
 // @author       pangbom
 // @match        https://www.facebook.com/*
 // @match        https://web.facebook.com/*
+// @match        https://www.leboncoin.fr/*
+// @include      https://www.vinted.*/*
 // @match        https://pangbom.github.io/marketplace-radar/*
 // @match        http://localhost/*
 // @match        http://127.0.0.1/*
@@ -71,7 +73,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.0.0';
+  const VERSION = '2.1.0';
 
   // ---------- storage shared between the app tab and the Facebook tab ----------
   const G = (typeof GM !== 'undefined' && GM && GM.getValue) ? GM : null;
@@ -301,81 +303,81 @@
     return null;
   }
 
-  async function workerLoop(jobId) {
-    const job = await jget('job:' + jobId, null);
-    if (!job) { banner('Marketplace Radar: job not found. You can close this tab.'); return; }
-    let idx = parseInt(sessionStorage.getItem('frsIdx') || '0', 10);
-    const total = job.steps.length;
-
-    const stopBtn = () => {
-      const b = document.getElementById('frs-stop');
-      if (b) b.onclick = async () => { await jset('stop:' + jobId, true); };
-    };
-
-    while (idx < total) {
-      if (await jget('stop:' + jobId, false)) {
-        await jset('prog:' + jobId, { status: 'stopped', done: idx, total });
-        banner('Marketplace Radar: stopped. You can close this tab.');
-        sessionStorage.removeItem('frsw');
-        return;
-      }
-      const step = job.steps[idx];
-      const url = buildStepUrl(step);
-      const pending = sessionStorage.getItem('frsPending');
-      banner(`<b>Marketplace Radar</b>&nbsp; searching “${escapeHtml(step.q)}” around ${escapeHtml(step.name)} &nbsp;(${idx + 1}/${total}) <button id="frs-stop" style="margin-left:8px;background:#ef4444;color:#fff;border:0;border-radius:6px;padding:4px 10px;cursor:pointer">Stop</button>`);
-      stopBtn();
-      await jset('prog:' + jobId, { status: 'running', done: idx, total, current: step.name, q: step.q, t: Date.now() });
-
-      if (pending !== String(idx)) {
-        sessionStorage.setItem('frsPending', String(idx));
-        location.href = url;
-        return; // the next page load continues
-      }
-
-      // ---- we are on the step page: collect ----
-      const result = { step: idx, name: step.name, cc: step.cc, q: step.q, lat: step.lat, lng: step.lng, listings: [], error: null, resolved: '' };
-      if (/\/login|checkpoint/.test(location.pathname) || document.querySelector('form#login_form, input[name="pass"]')) {
-        result.error = 'not_logged_in';
-        await jset('res:' + jobId + ':' + idx, result);
-        await jset('prog:' + jobId, { status: 'error', error: 'not_logged_in', done: idx + 1, total });
-        banner('Marketplace Radar: please log in to Facebook in this browser, then search again.');
-        sessionStorage.removeItem('frsw');
-        return;
-      }
-      if (/\/marketplace\/category\//.test(location.pathname)) result.error = 'location_not_recognised';
-
-      let jsonText = null; const t0 = Date.now();
-      while (Date.now() - t0 < 12000) {
-        jsonText = findListingsScript();
-        if (jsonText) break;
-        if (/No listings found|Keine Angebote|Nessun annuncio|Aucune annonce|No se encontraron/i.test(document.body.innerText)) break;
-        await sleep(400);
-      }
-      const byId = new Map();
-      if (jsonText) parseListingsFromJSONText(jsonText).forEach((l) => byId.set(l.id, l));
-      // extra pages: let Facebook load more by scrolling
-      // (Facebook recycles tiles while scrolling, so read them after every scroll)
-      const addTiles = () => parseTiles(document).forEach((l) => { if (!byId.has(l.id)) byId.set(l.id, l); });
-      addTiles();
-      for (let p = 0; p < (job.deep || 0); p++) {
-        if (!byId.size) break;
-        window.scrollTo(0, document.body.scrollHeight);
-        await sleep(1800 + Math.random() * 800);
-        addTiles();
-      }
-      result.listings = [...byId.values()];
-      const lab = [...document.querySelectorAll('[role="button"][aria-label]')].map((b) => b.getAttribute('aria-label')).find((t) => /^Location:|Standort:|Posizione:|Lieu|Ubicación|Plats:|Lokalizacja/i.test(t));
-      result.resolved = lab || '';
-      await jset('res:' + jobId + ':' + idx, result);
-
-      idx += 1;
-      sessionStorage.setItem('frsIdx', String(idx));
-      await jset('prog:' + jobId, { status: idx >= total ? 'done' : 'running', done: idx, total, current: step.name, q: step.q, t: Date.now() });
-      if (idx < total) await sleep(1200 + Math.random() * 1600);
+  // ---------------- the search window: one step per page load (Facebook areas, and pages of sites that need a real browser)
+  async function goToStep(job, jobId, i) {
+    const url = job.steps[i].url;
+    await jset('expect', { host: new URL(url).host, job: jobId, idx: i, t: Date.now() });
+    location.href = url + '#frsw=' + jobId + '&i=' + i;
+  }
+  async function collectFb(step, idx, job) {
+    const result = { step: idx, name: step.name, cc: step.cc, q: step.q, lat: step.lat, lng: step.lng, listings: [], error: null, resolved: '' };
+    if (/\/login|checkpoint/.test(location.pathname) || document.querySelector('form#login_form, input[name="pass"]')) { result.error = 'not_logged_in'; return result; }
+    if (/\/marketplace\/category\//.test(location.pathname)) result.error = 'location_not_recognised';
+    let jsonText = null; const t0 = Date.now();
+    while (Date.now() - t0 < 12000) {
+      jsonText = findListingsScript(); if (jsonText) break;
+      if (/No listings found|Keine Angebote|Nessun annuncio|Aucune annonce|No se encontraron/i.test(document.body.innerText)) break;
+      await sleep(400);
     }
-    sessionStorage.removeItem('frsw'); sessionStorage.removeItem('frsIdx'); sessionStorage.removeItem('frsPending');
-    banner('<b>Marketplace Radar</b>&nbsp; done — results are in the Radar tab. This tab will close.');
-    setTimeout(() => { try { window.close(); } catch (e) { /* ignore */ } }, 2500);
+    const byId = new Map();
+    if (jsonText) parseListingsFromJSONText(jsonText).forEach((l) => byId.set(l.id, l));
+    const addTiles = () => parseTiles(document).forEach((l) => { if (!byId.has(l.id)) byId.set(l.id, l); });
+    addTiles();
+    for (let p = 0; p < (job.deep || 0); p++) { if (!byId.size) break; window.scrollTo(0, document.body.scrollHeight); await sleep(1800 + Math.random() * 800); addTiles(); }
+    result.listings = [...byId.values()];
+    const lab = [...document.querySelectorAll('[role="button"][aria-label]')].map((b) => b.getAttribute('aria-label')).find((t) => /^Location:|Standort:|Posizione:|Lieu|Ubicación|Plats:|Lokalizacja/i.test(t));
+    result.resolved = lab || '';
+    return result;
+  }
+  async function collectPage(step, idx) {
+    // wait until the site has rendered its results, then hand the page back to the app to read
+    const ready = () => step.capture === 'next' ? document.getElementById('__NEXT_DATA__')
+      : step.capture === 'vinted' ? (document.querySelector('[data-testid$="--description-title"]') || /no results|ni rezultatov|keine ergebnisse|aucun résultat/i.test(document.body.innerText)) : true;
+    const t0 = Date.now(); while (Date.now() - t0 < 15000 && !ready()) await sleep(400);
+    await sleep(800);
+    let html;
+    if (step.capture === 'next') { const el = document.getElementById('__NEXT_DATA__'); html = el ? '<script id="__NEXT_DATA__" type="application/json">' + el.textContent + '</script>' : ''; }
+    else { const b = document.body.cloneNode(true); b.querySelectorAll('script,style,svg,noscript,iframe,link').forEach((x) => x.remove()); html = '<html><body>' + b.innerHTML + '</body></html>'; }
+    return { step: idx, name: step.name, q: step.q, page: { key: step.key, html, url: location.href.split('#')[0], title: document.title }, listings: [], error: html ? null : 'empty_page' };
+  }
+  async function workerStep(jobId, idx) {
+    let job = null; for (let i = 0; i < 20 && !(job = await jget('job:' + jobId, null)); i++) await sleep(500);
+    if (!job) { banner('Marketplace Radar: this search is no longer running. You can close this window.'); return; }
+    const total = job.steps.length;
+    const stopped = async (i) => { await jset('prog:' + jobId, { status: 'stopped', done: i, total, t: Date.now() }); await store.del('expect'); banner('Marketplace Radar: stopped. You can close this window.'); };
+    if (await jget('stop:' + jobId, false)) return stopped(idx);
+    const step = job.steps[idx];
+    banner(`<b>Marketplace Radar</b>&nbsp; “${escapeHtml(step.q)}” · ${escapeHtml(step.name)} &nbsp;(${idx + 1}/${total}) <button id="frs-stop" style="margin-left:8px;background:#ef4444;color:#fff;border:0;border-radius:6px;padding:4px 10px;cursor:pointer">Stop</button>`);
+    const sb = document.getElementById('frs-stop'); if (sb) sb.onclick = async () => { await jset('stop:' + jobId, true); };
+    await jset('prog:' + jobId, { status: 'running', done: idx, total, current: step.name, q: step.q, t: Date.now() });
+    const result = step.type === 'page' ? await collectPage(step, idx) : await collectFb(step, idx, job);
+    await jset('res:' + jobId + ':' + idx, result);
+    if (result.error === 'not_logged_in') {
+      await jset('prog:' + jobId, { status: 'error', error: 'not_logged_in', done: idx + 1, total, t: Date.now() });
+      banner('Marketplace Radar: please log in to Facebook in this browser, then search again.'); return;
+    }
+    const next = idx + 1;
+    await jset('prog:' + jobId, { status: next >= total ? 'done' : 'running', done: next, total, current: step.name, q: step.q, t: Date.now() });
+    if (next >= total) {
+      await store.del('expect');
+      banner('<b>Marketplace Radar</b>&nbsp; done — the results are in the Radar tab. This window closes itself.');
+      setTimeout(() => { try { window.close(); } catch (e) { /* ignore */ } }, 2000);
+      return;
+    }
+    await sleep(1000 + Math.random() * 1500);
+    if (await jget('stop:' + jobId, false)) return stopped(next);
+    goToStep(job, jobId, next);
+  }
+  async function initWorkerPage() {
+    // a step page carries #frsw=<job>&i=<n>; if a site redirected and dropped it, "expect" (set just before navigating) tells us
+    const h = location.hash.match(/frsw=([\w-]+)&i=(\d+)/);
+    if (h) { history.replaceState(null, '', location.pathname + location.search); return workerStep(h[1], +h[2]); }
+    const ex = await jget('expect', null);
+    if (ex && ex.host === location.host && Date.now() - ex.t < 90000) {
+      if (/session-refresh|captcha|challenge/i.test(location.pathname)) return; // the site is refreshing its session and will come back
+      return workerStep(ex.job, ex.idx);
+    }
+    return false;
   }
 
   function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -445,20 +447,6 @@
   }
 
   async function initFacebook() {
-    // worker detection: first page carries #frsw=<jobId>; later pages use sessionStorage
-    const h = location.hash.match(/frsw=([\w-]+)(?:&from=(\d+))?/);
-    if (h) {
-      sessionStorage.setItem('frsw', h[1]);
-      sessionStorage.setItem('frsIdx', h[2] || '0');
-      sessionStorage.removeItem('frsPending');
-      history.replaceState(null, '', location.pathname + location.search);
-    }
-    const jobId = sessionStorage.getItem('frsw');
-    if (jobId) {
-      // wait until the job exists (the app writes it right before opening this tab)
-      for (let i = 0; i < 20 && !(await jget('job:' + jobId, null)); i++) await sleep(500);
-      return workerLoop(jobId);
-    }
     const m = location.hash.match(/frsmsg=([\w-]+)/);
     if (m && /\/marketplace\/item\//.test(location.pathname)) {
       let text = ''; try { text = b64urlDecode(m[1]); } catch (e) { /* ignore */ }
@@ -468,6 +456,7 @@
     if (/^\/marketplace/.test(location.pathname)) launcherButton();
   }
 
-  if (isFB) initFacebook();
-  else initBridge();
+  const isApp = /^(pangbom\.github\.io|localhost|127\.0\.0\.1)$/.test(host);
+  if (isApp) initBridge();
+  else initWorkerPage().then((w) => { if (w === false && isFB) initFacebook(); });
 })();
