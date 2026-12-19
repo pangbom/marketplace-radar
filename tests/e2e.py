@@ -123,8 +123,18 @@ with sync_playwright() as pw:
     page.click('.tabs button[data-view=results]')
     page.click('[data-preset=all]'); page.check('#showCircles'); page.wait_for_timeout(500); print('all europe:', page.text_content('#centerInfo')); page.select_option('#mode','thorough'); print('thorough:', page.text_content('#centerInfo')); page.select_option('#mode','fast')
     page.screenshot(path='/tmp/shot_circles.png')
+    # query syntax
+    chk=page.evaluate('''() => { const A=window.__FRS_APP; return [
+      A.titleMatches('RadioMaster Pocket ELRS', '+radio +master +pocket'),
+      A.titleMatches('Radio pocket knife', '+radio +master +pocket'),
+      A.titleMatches('Radiomaster pocket case', '+radio +master +pocket -case'),
+      A.titleMatches('BetaFPV HexaCharger', 'hexa charger'),
+      A.titleMatches('Hexa Charger battery', '"hexa charger" -battery'),
+      A.parseQuery('+radio +master -case "x y"').searchText ] }''')
+    print('syntax:', chk)
+    assert chk[:5]==[True,False,False,True,False], 'query syntax'
     # reload in the middle of a search: results must still arrive
-    page.click('#clearResults'); page.click('[data-preset=none]')
+    page.click('[data-preset=none]')
     for cc in ['SI','AT','PL']: page.click(f'.chip:has-text("{cc}")')
     with ctx.expect_page() as p2: page.click('#goBtn')
     page.wait_for_timeout(1500); page.reload(); page.wait_for_timeout(1000)
@@ -134,6 +144,28 @@ with sync_playwright() as pw:
     page.wait_for_timeout(1500)
     n3=page.eval_on_selector_all('.card','e=>e.length'); print('results after mid-search reload:', n3)
     assert n3>=4, 'resume failed'
+    # per-search view + history + gone detection
+    def run(q):
+        page.fill('#q', q)
+        page.click('#goBtn'); page.wait_for_timeout(600)
+        print('  toast:', page.text_content('#toast'), '| prog:', page.is_visible('#progress'))
+        t0=time.time()
+        while time.time()-t0<40 and page.is_visible('#progress'): page.wait_for_timeout(400)
+        page.wait_for_timeout(800)
+        return page.eval_on_selector_all('.card .title','els=>els.map(e=>e.textContent)')
+    page.uncheck('#useOthers')
+    t1=run('hexacharger'); t2=run('betafpv')
+    print('ids:', page.evaluate('''() => [...document.querySelectorAll('.card')].map(c=>c.dataset.id+'|'+c.querySelector('.src').textContent)'''))
+    print('view betafpv:', t2, '| history:', page.text_content('#history').strip()[:120])
+    assert all('beta' in x.lower() for x in t2) and len(t2)>=1
+    for k in list(DATA): DATA[k]=[l for l in DATA[k] if l['id']!='1003']
+    t3=run('hexacharger')
+    print('after 1003 removed:', t3)
+    assert 'Hexa Charger + batteries' not in t3
+    page.check('#showGone'); page.wait_for_timeout(300)
+    gone=page.evaluate('''() => [...document.querySelectorAll('.card')].filter(c=>c.textContent.includes('gone?')).map(c=>c.querySelector('.title').textContent)''')
+    print('gone shown:', gone); assert 'Hexa Charger + batteries' in gone
+    page.uncheck('#showGone')
     # mobile
     m=b.new_page(viewport={'width':390,'height':844}); m.goto('http://127.0.0.1:8765/index.html'); m.wait_for_timeout(800); m.click('[data-view=results]'); m.screenshot(path='/tmp/shot_mobile.png',full_page=False)
     print('GM keys left:', [k for k in GMSTORE if not k.startswith('job:')])

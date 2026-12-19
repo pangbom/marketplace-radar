@@ -62,3 +62,5 @@ main{flex:1;display:flex;min-height:0}
 }
 .src{display:inline-block;font-size:10px;font-weight:600;padding:0 6px;border-radius:6px;background:#1877f2;color:#fff;margin-right:3px}
 .src:not(.src-fb){background:#475569}
+.history{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 16px;border-bottom:1px solid var(--line);background:var(--panel)}.history:empty{display:none}
+.history .chip{background:var(--bg)}.history .chip.on{background:var(--acc);color:#fff;border-color:var(--acc)}

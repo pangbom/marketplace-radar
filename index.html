@@ -8,13 +8,13 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.min.css">
-<link rel="stylesheet" href="style.css?v=111">
+<link rel="stylesheet" href="style.css?v=120">
 </head>
 <body>
 <header class="top">
   <div class="brand">📡 <span>Marketplace Radar</span></div>
   <form id="searchForm" class="searchbar" autocomplete="off">
-    <input id="q" type="search" placeholder="What are you looking for? e.g. hexacharger, whoopstor 3" aria-label="Search terms (comma separates several)">
+    <input id="q" type="search" placeholder='e.g. +radio +master +pocket -case   ·   "exact phrase"   ·   commas = several searches' aria-label="Search terms">
     <button id="goBtn" type="submit" class="primary">Search Europe</button>
   </form>
   <nav class="tabs">
@@ -26,6 +26,7 @@
 </header>
 
 <div id="helperNote" class="note hidden"></div>
+<div id="history" class="history"></div>
 <div id="progress" class="progress hidden">
   <div class="bar"><div id="progFill"></div></div>
   <span id="progText"></span>
@@ -50,7 +51,6 @@
         <option value="CZ">Czechia</option>
         <option value="HR">Croatia</option>
         <option value="SE">Sweden (Nordic group)</option>
-        <option value="GB">United Kingdom</option>
         <option value="">Don't search Vinted</option>
       </select>
     </label>
@@ -73,7 +73,7 @@
 
     <h3>Match</h3>
     <label class="check"><input type="checkbox" id="strict" checked> Title must contain all words</label>
-    <div class="muted small hint">Facebook’s search is fuzzy (“hexacharger” also returns Dodge Chargers). This removes the junk.</div>
+    <div class="muted small hint">Facebook’s search is fuzzy (“hexacharger” also returns Dodge Chargers). This removes the junk. In the search box, <b>+word</b> = must be in the title, <b>-word</b> = must not, <b>"two words"</b> = exact phrase.</div>
     <label class="row">Exclude words <input id="exclude" placeholder="case, broken, defekt"></label>
     <div class="row2">
       <label>Min € <input id="minEur" type="number" min="0" inputmode="numeric"></label>
@@ -88,6 +88,7 @@
     </label>
     <label class="check"><input type="checkbox" id="hideSold" checked> Hide sold / pending</label>
     <label class="check"><input type="checkbox" id="onlyCountries" checked> Only show listings located in the chosen countries</label>
+    <label class="check"><input type="checkbox" id="showGone"> Show listings that disappeared (probably sold/removed)</label>
     <label class="check"><input type="checkbox" id="onlyNew"> Only show new since last search</label>
 
     <h3>Also search</h3>
@@ -168,8 +169,8 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.min.js"></script>
-<script src="grid.js?v=111"></script>
-<script src="templates.js?v=111"></script>
-<script src="app.js?v=111"></script>
+<script src="grid.js?v=120"></script>
+<script src="templates.js?v=120"></script>
+<script src="app.js?v=120"></script>
 </body>
 </html>

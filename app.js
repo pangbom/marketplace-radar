@@ -16,11 +16,13 @@
   };
   const DEFAULTS = {
     q: '', countries: Object.keys(GRID.names), mode: 'fast', strict: true, exclude: '', minEur: '', maxEur: '', days: '0',
-    newest: false, deep: '0', hideSold: true, onlyNew: false, sort: 'eur', showCircles: false,
+    newest: false, deep: '0', hideSold: true, onlyNew: false, sort: 'eur', showCircles: false, showGone: false,
     useFB: true, useOthers: true, onlyCountries: true, source: 'all', vinted: 'SI',
     home: { name: 'Bovec, Slovenia', lat: 46.338, lng: 13.552 }, shipTo: 'Slovenia', sigName: '', templates: {},
   };
   const S = Object.assign({}, DEFAULTS, LS.get('settings', {}));
+  S.countries = (S.countries || []).filter((cc) => GRID.names[cc]); // drops the UK and any unknown code
+  if (S.vinted === 'GB') S.vinted = 'SI';
   let results = LS.get('results', {});      // id -> listing
   let saved = LS.get('saved', {});          // id -> listing
   let hidden = new Set(LS.get('hidden', []));
@@ -28,17 +30,39 @@
   let seenEver = new Set(LS.get('seen', [])); // ids seen in earlier searches (for "new")
   let geo = LS.get('geo', {});              // geocode cache
   let rates = LS.get('rates', null);
+  let view = LS.get('view', null);          // original query strings of the search being shown
+  let history = LS.get('history', []);      // [{queries, t}]
   const saveSettings = () => LS.set('settings', S);
   const saveResults = () => LS.set('results', results);
 
   // ------------------------------------------------------------------ helpers
   function toast(msg, ms = 3200) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.add('hidden'), ms); }
   function norm(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim(); }
-  function titleMatches(title, q) {
+  // Query syntax: +word must be in the title, -word must not be, "two words" is an exact phrase.
+  // Without any +, all plain words are required (when "Title must contain all words" is on).
+  function parseQuery(q) {
+    const must = [], not = [], opt = [];
+    String(q || '').replace(/([+-]?)(?:"([^"]+)"|(\S+))/g, (m, sign, phrase, word) => {
+      const term = (phrase || word || '').trim(); if (!term || term === '+' || term === '-') return m;
+      (sign === '+' ? must : sign === '-' ? not : opt).push({ term, phrase: !!phrase });
+      return m;
+    });
+    // what we send to the sites: every positive term (phrases in quotes are sent as plain words)
+    const searchText = must.concat(opt).map((t) => t.term).join(' ');
+    return { must, not, opt, searchText, hasPlus: must.length > 0 };
+  }
+  function termIn(n, c, t) { const tn = norm(t.term); if (!tn) return true; return t.phrase ? n.includes(tn) : (n.includes(tn) || c.includes(tn.replace(/ /g, ''))); }
+  function titleMatches(title, q, strict = S.strict) {
+    const p = parseQuery(q);
     const n = norm(title); const c = n.replace(/ /g, '');
-    const qn = norm(q); if (!qn) return true;
-    if (c.includes(qn.replace(/ /g, ''))) return true;
-    return qn.split(' ').every((t) => n.includes(t) || c.includes(t));
+    if (p.not.some((t) => termIn(n, c, t))) return false;
+    if (!p.must.every((t) => termIn(n, c, t))) return false;
+    if (strict && !p.hasPlus && p.opt.length) {
+      const whole = norm(p.opt.map((t) => t.term).join(' ')).replace(/ /g, '');
+      if (whole && c.includes(whole)) return true;
+      return p.opt.every((t) => termIn(n, c, t));
+    }
+    return true;
   }
   function excluded(title, ex) {
     const words = norm(ex).split(' ').filter(Boolean); if (!words.length) return false;
@@ -97,7 +121,7 @@
     const d = ev.data; if (!d || !d.frs || d.from !== 'helper') return;
     if (d.type === 'bridge') { helper = d.version; if (d.sites) { SITES = d.sites; renderSourceFilter(); } updateHelperNote(); }
     if (d.type === 'scraped') onScraped(d);
-    if (d.type === 'resume' && !job && (LS.get('activeJob', null) || {}).id === d.id) { const saved = LS.get('activeJob', null); job = { id: d.id, steps: new Array(d.total).fill({}), deep: 0, startedAt: Date.now(), queries: saved && saved.id === d.id ? saved.queries : [], watch: saved && saved.id === d.id ? saved.watch : null, fbDone: false, fbCount: 0, siteTotal: 0, siteDone: 0, siteErrors: [] }; lastProgressAt = Date.now(); updateProgress('resuming…'); }
+    if (d.type === 'resume' && !job && (LS.get('activeJob', null) || {}).id === d.id) { const saved = LS.get('activeJob', null); job = { id: d.id, steps: new Array(d.total).fill({}), deep: 0, startedAt: Date.now(), queries: saved && saved.id === d.id ? saved.queries : [], watch: saved && saved.id === d.id ? saved.watch : null, fbDone: false, fbCount: 0, siteTotal: 0, siteDone: 0, siteErrors: [], seen: new Set(), okSources: new Set(), qmap: (saved && saved.qmap) || {} }; lastProgressAt = Date.now(); updateProgress('resuming…'); }
     if (d.type === 'progress') onProgress(d);
   });
   function hello() { window.postMessage({ frs: true, from: 'app', type: 'hello' }, '*'); }
@@ -181,17 +205,22 @@
     if (!helper) { updateHelperNote(); toast('Install the helper first (see the yellow box)'); return; }
     if (job) { toast('A search is already running'); return; }
     if (!S.useFB && !S.useOthers) { toast('Turn on at least one source'); return; }
-    const steps = S.useFB ? (extra.steps || planSteps(queries, S.countries, S.mode, S)) : [];
+    const qmap = {}; queries.forEach((q) => { qmap[parseQuery(q).searchText || q] = q; });
+    const sendQs = Object.keys(qmap);
+    let steps = S.useFB ? (extra.steps || planSteps(sendQs, S.countries, S.mode, S)) : [];
+    steps = steps.map((s) => Object.assign({}, s, { q: parseQuery(s.q).searchText || s.q }));
+    steps.forEach((s) => { if (!qmap[s.q]) qmap[s.q] = s.q; });
     const id = 'j' + Date.now().toString(36);
-    const tasks = S.useOthers ? queries.flatMap((q) => sitesFor(extra.countries || S.countries).map((site) => ({ site, q }))) : [];
-    job = { id, steps, deep: +S.deep || 0, startedAt: Date.now(), queries, watch: extra.watch || null, fbDone: !steps.length, fbCount: 0, siteTotal: tasks.length, siteDone: 0, siteErrors: [] };
+    const tasks = S.useOthers ? sendQs.flatMap((q) => sitesFor(extra.countries || S.countries).map((site) => ({ site, q }))) : [];
+    setView(queries);
+    job = { id, steps, deep: +S.deep || 0, startedAt: Date.now(), queries, qmap, watch: extra.watch || null, fbDone: !steps.length, fbCount: 0, siteTotal: tasks.length, siteDone: 0, siteErrors: [], seen: new Set(), okSources: new Set(steps.length ? [] : []) };
     lastProgressAt = Date.now();
     // remember which ids existed before this run (for "new")
     Object.keys(results).forEach((k) => seenEver.add(k));
     LS.set('seen', [...seenEver].slice(-20000));
     if (tasks.length) window.postMessage({ frs: true, from: 'app', type: 'scrape', id, tasks }, '*');
     if (steps.length) {
-      LS.set('activeJob', { id, queries, watch: job.watch });
+      LS.set('activeJob', { id, queries, qmap, watch: job.watch });
       window.postMessage({ frs: true, from: 'app', type: 'start', job: { id, steps, deep: job.deep } }, '*');
       openWorker(id, 0);
     }
@@ -211,8 +240,20 @@
     const total = job.steps.length + job.siteTotal, done = job.fbCount + job.siteDone;
     showProgress(done, total, parts.join(' · ') + (label ? ' · ' + label : ''));
   }
+  function markGone() {
+    // a cached listing from a source that was searched again without errors, but that didn't come back, is probably sold or removed
+    let n = 0;
+    Object.values(results).forEach((r) => {
+      if (job.seen.has(r.id) || r.gone) return;
+      const qs = (r.qs || [r.q]).filter((q) => job.queries.includes(q));
+      if (qs.some((q) => job.okSources.has((r.site || 'fb') + '|' + (parseQuery(q).searchText || q)))) { r.gone = true; r.goneAt = Date.now(); n++; }
+    });
+    return n;
+  }
   function maybeFinish() {
     if (!job || !job.fbDone || job.siteDone < job.siteTotal) return;
+    if (job.fbCount >= job.steps.length) job.steps.forEach((s) => job.okSources.add('fb|' + s.q));
+    const goneN = markGone(); if (goneN) { saveResults(); toast(goneN + ' cached listings no longer show up — marked as probably sold/removed', 5000); }
     const n = Object.values(results).filter((r) => r.jobId === job.id && visible(r)).length;
     const errs = job.siteErrors;
     endJob(); toast(`Done — ${n} matching listings` + (errs.length ? ` · couldn't read: ${errs.join(', ')}` : ''), errs.length ? 8000 : 3200);
@@ -221,7 +262,9 @@
   function onScraped(d) {
     if (!job || d.id !== job.id) return;
     const res = d.result; job.siteDone++; lastProgressAt = Date.now();
+    if (job.qmap && job.qmap[res.q]) res.q = job.qmap[res.q];
     if (res.error) job.siteErrors.push(res.name || res.site);
+    else { job.okSources.add(res.site + '|' + (parseQuery(res.q).searchText || res.q)); (res.listings || []).forEach((l) => job.seen.add(l.id)); }
     (res.listings || []).forEach((l, i) => {
       const prev = results[l.id];
       const cp = countryPoint(l.cc) || S.home;
@@ -230,6 +273,8 @@
         cityName: l.city, centerCC: l.cc, clat: cp.lat, clng: cp.lng, centers: [l.siteName],
         rank: prev ? prev.rank : 10000 + i, jobId: job.id, firstSeen: (prev && prev.firstSeen) || Date.now(),
         isNew: prev ? prev.isNew : !seenEver.has(l.id), watch: (job.watch && job.watch.length === 1 ? job.watch[0] : (prev && prev.watch)) || null,
+        gone: false, lastSeen: Date.now(),
+        qs: [...new Set([...((prev && (prev.qs || [prev.q])) || []), res.q].filter(Boolean))],
       });
       if (l.lat == null && prev && prev.lat != null) { results[l.id].lat = prev.lat; results[l.id].lng = prev.lng; }
     });
@@ -263,6 +308,8 @@
   const failedCenters = new Set();
   function ingestChunk(c) {
     if (c.error === 'location_not_recognised') failedCenters.add(c.name);
+    if (job && !c.error) (c.listings || []).forEach((l) => job.seen.add(l.id));
+    if (job && job.qmap && job.qmap[c.q]) c = Object.assign({}, c, { q: job.qmap[c.q] });
     (c.listings || []).forEach((l, i) => {
       const prev = results[l.id];
       const money = parseMoney(l.priceText, l.amount, c.cc);
@@ -273,7 +320,8 @@
         rank: prev ? Math.min(prev.rank, c.step * 100 + i) : c.step * 100 + i,
         jobId: job ? job.id : null, firstSeen: (prev && prev.firstSeen) || Date.now(),
         isNew: prev ? prev.isNew : !seenEver.has(l.id),
-        watch: c.watch || (prev && prev.watch) || null,
+        watch: c.watch || (prev && prev.watch) || null, gone: false, lastSeen: Date.now(),
+        qs: [...new Set([...((prev && (prev.qs || [prev.q])) || []), c.q].filter(Boolean))],
       });
       if (prev && prev.lat) { r.lat = prev.lat; r.lng = prev.lng; r.cc = prev.cc; }
       if (r.src === 'dom' && prev && prev.src === 'json') return; // keep richer data
@@ -284,6 +332,31 @@
       (c.listings || []).forEach((l) => { if (results[l.id]) results[l.id].watch = job.steps[c.step].watch; });
     }
   }
+
+  function setView(queries) {
+    view = queries.slice(); LS.set('view', view);
+    const key = view.join(', ');
+    history = [{ queries: view, t: Date.now() }].concat(history.filter((h) => h.queries.join(', ') !== key)).slice(0, 12);
+    LS.set('history', history); renderHistory();
+  }
+  function renderHistory() {
+    const box = $('#history'); if (!box) return;
+    const cur = (view || []).join(', ');
+    box.innerHTML = history.length ? '<span class="muted small">Searches:</span> ' + history.map((h, i) => {
+      const k = h.queries.join(', ');
+      const n = Object.values(results).filter((r) => (r.qs || [r.q]).some((q) => h.queries.includes(q)) && !r.gone).length;
+      return `<button class="chip ${k === cur ? 'on' : ''}" data-h="${i}" title="Show the cached results">${esc(k)} <span class="pill">${n}</span></button>`;
+    }).join('') + ' <button class="ghost sm" id="forgetSearch" title="Delete the cached results of the search shown">✕ forget</button>' : '';
+  }
+  document.addEventListener('click', (e) => {
+    const h = e.target.closest('#history [data-h]');
+    if (h) { const it = history[+h.dataset.h]; view = it.queries.slice(); LS.set('view', view); $('#q').value = view.join(', '); S.q = $('#q').value; saveSettings(); renderOtherSites(); render(); renderHistory(); }
+    if (e.target.id === 'forgetSearch' && view) {
+      Object.keys(results).forEach((k) => { const r = results[k]; r.qs = (r.qs || [r.q]).filter((q) => !view.includes(q)); if (!r.qs.length) delete results[k]; else r.q = r.qs[0]; });
+      history = history.filter((x) => x.queries.join(', ') !== view.join(', ')); LS.set('history', history);
+      view = history[0] ? history[0].queries.slice() : null; LS.set('view', view); saveResults(); render(); renderHistory();
+    }
+  });
 
   // ------------------------------------------------------------------ geocoding (Photon, OSM data)
   let geoBusy = false, geoAgain = false;
@@ -325,7 +398,12 @@
     const rcc = r.cc || (r.site ? null : null);
     if (S.onlyCountries && rcc && !S.countries.includes(rcc)) return false;
     if (S.hideSold && (r.sold || r.pending)) return false;
-    if (S.strict && r.q && !titleMatches(r.title, r.q)) return false;
+    const qs = r.qs || (r.q ? [r.q] : []);
+    const active = view && view.length ? qs.filter((q) => view.includes(q)) : qs;
+    if (view && view.length && !active.length) return false; // only the current search
+    if (active.length && !active.some((q) => titleMatches(r.title, q))) return false;
+    if (r.cc === 'GB' || r.cur === 'GBP') return false; // UK is never shown
+    if (r.gone && !S.showGone) return false;
     if (S.exclude && excluded(r.title, S.exclude)) return false;
     if (S.minEur !== '' && r.eur != null && r.eur < +S.minEur) return false;
     if (S.maxEur !== '' && r.eur != null && r.eur > +S.maxEur) return false;
@@ -348,7 +426,7 @@
     return `<article class="card ${r.isNew ? 'new' : ''}" data-id="${esc(r.id)}">
       <a class="thumb" href="${esc(link)}" target="_blank" rel="noopener">${r.img ? `<img loading="lazy" src="${esc(r.img)}" alt="">` : '<div class="noimg">no photo</div>'}</a>
       <div class="info">
-        <div class="price">${esc(r.priceText || '—')}${eur}${r.isNew ? ' <span class="badge">new</span>' : ''}${r.sold ? ' <span class="badge gray">sold</span>' : ''}${r.pending ? ' <span class="badge gray">pending</span>' : ''}</div>
+        <div class="price">${esc(r.priceText || '—')}${eur}${r.isNew ? ' <span class="badge">new</span>' : ''}${r.sold ? ' <span class="badge gray">sold</span>' : ''}${r.pending ? ' <span class="badge gray">pending</span>' : ''}${r.gone ? ' <span class="badge gray" title="Not in the latest search — probably sold or removed">gone?</span>' : ''}</div>
         <a class="title" href="${esc(link)}" target="_blank" rel="noopener">${esc(r.title)}</a>
         <div class="meta"><span class="src src-${esc(r.site || 'fb')}">${esc(src)}</span> ${flag(r.cc || r.centerCC)} ${esc(r.cityName || r.city)}${d != null ? ` · ${Math.round(d)} km` : ''}${r.created ? ' · ' + ago(r.created) : ''}</div>
         <div class="actions">
@@ -373,7 +451,7 @@
     $('#cntSaved').textContent = list.length;
     $('#savedList').innerHTML = list.length ? list.map((r) => card(r, { saved: true })).join('') : '<div class="empty">Star listings to keep them here.</div>';
   }
-  function render() { renderList(); renderMap(); renderSaved(); }
+  function render() { renderList(); renderMap(); renderSaved(); renderHistory(); }
 
   // ------------------------------------------------------------------ map
   let map, cluster, circles, markersById = {};
@@ -432,12 +510,11 @@
       ['🇨🇿 Bazoš', `https://www.bazos.cz/search.php?hledat=${q}`], ['🇸🇪 Blocket', `https://www.blocket.se/annonser/hela_sverige?q=${q}`],
       ['🇸🇪 Tradera', `https://www.tradera.com/search?q=${q}`], ['🇩🇰 DBA', `https://www.dba.dk/soeg/?soeg=${q}`],
       ['🇳🇴 FINN', `https://www.finn.no/bap/forsale/search.html?q=${q}`], ['🇫🇮 Tori', `https://www.tori.fi/recommerce/forsale/search?q=${q}`],
-      ['🌍 eBay', `https://www.ebay.de/sch/i.html?_nkw=${q}&LH_ItemCondition=3000`], ['🇬🇧 eBay UK', `https://www.ebay.co.uk/sch/i.html?_nkw=${q}&LH_ItemCondition=3000`],
-    ];
+      ['🌍 eBay', `https://www.ebay.de/sch/i.html?_nkw=${q}&LH_ItemCondition=3000`], ];
     $('#otherSites').innerHTML = q ? sites.map(([n, u]) => `<a href="${u}" target="_blank" rel="noopener">${n}</a>`).join('') : '<span class="muted small">Type a search to get links.</span>';
   }
   function bindFilters() {
-    const fields = ['mode', 'strict', 'exclude', 'minEur', 'maxEur', 'days', 'newest', 'deep', 'hideSold', 'onlyNew', 'sort', 'showCircles', 'useFB', 'useOthers', 'onlyCountries', 'source', 'vinted'];
+    const fields = ['mode', 'strict', 'exclude', 'minEur', 'maxEur', 'days', 'newest', 'deep', 'hideSold', 'onlyNew', 'sort', 'showCircles', 'useFB', 'useOthers', 'onlyCountries', 'source', 'vinted', 'showGone'];
     fields.forEach((f) => {
       const el = $('#' + f); if (!el) return;
       if (el.type === 'checkbox') el.checked = !!S[f]; else el.value = S[f];
@@ -552,7 +629,7 @@
     const csv = rows.map((row) => row.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = 'marketplace-radar.csv'; a.click();
   };
-  $('#clearResults').onclick = () => { results = {}; saveResults(); failedCenters.clear(); render(); };
+  $('#clearResults').onclick = () => { results = {}; history = []; view = null; LS.set('history', history); LS.set('view', null); saveResults(); failedCenters.clear(); render(); };
   $('#toggleMap').onclick = () => { document.body.classList.toggle('showmap'); setTimeout(() => map && map.invalidateSize(), 50); };
   $('#stopBtn').onclick = () => { if (!job) return; window.postMessage({ frs: true, from: 'app', type: 'stop', id: job.id }, '*'); endJob(); toast('Stopped. Results so far are kept.'); };
   $('#searchForm').addEventListener('submit', (e) => { e.preventDefault(); startSearch(parseQueries($('#q').value)); });
@@ -600,14 +677,14 @@
       results[id] = { id, title, priceText: pt, amount: amt, city, cityName: city, state: st, img: '', sold: false, pending: false, created: Date.now() / 1000 - i * 86400 * 3, q: 'hexacharger', cur: m.cur, amt: m.amt, eur: toEur(m.cur, m.amt), centers: ['demo'], centerCC: cc, cc, lat, lng, rank: i, isNew: i < 2, firstSeen: Date.now() };
     });
     if (!$('#q').value) { $('#q').value = 'hexacharger'; S.q = 'hexacharger'; saveSettings(); }
-    saveResults(); render(); renderOtherSites(); toast('Demo data loaded — not real listings');
+    setView(['hexacharger']); saveResults(); render(); renderOtherSites(); toast('Demo data loaded — not real listings');
   }
 
   // ------------------------------------------------------------------ boot
-  bindFilters(); renderCountries(); renderOtherSites(); renderSettings(); initMap(); render(); renderWatches();
+  bindFilters(); renderCountries(); renderOtherSites(); renderSettings(); initMap(); render(); renderWatches(); renderHistory();
   showView('results');
   loadRates().then(() => { Object.values(results).forEach((r) => { r.eur = toEur(r.cur, r.amt); }); render(); });
   hello(); setTimeout(() => { if (!helper) hello(); }, 600); setTimeout(updateHelperNote, 1500);
   if (Object.values(results).some((r) => r.lat == null)) runGeocode();
-  window.__FRS_APP = { titleMatches, parseMoney, planSteps, centersFor, excluded, results: () => results };
+  window.__FRS_APP = { parseQuery, titleMatches, parseMoney, planSteps, centersFor, excluded, results: () => results };
 })();

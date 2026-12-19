@@ -10,7 +10,9 @@ It works in **Safari, Chrome, Edge and Firefox**. The searches run in your own b
 
 - **Other marketplaces in the background.** For every country you pick, the helper also searches that country's main classifieds site in the background, with no extra windows. Those results go into the same list and map, with a source label and filter.
 
-- **One search, whole of Europe.** 38 countries are covered by 22 search centers, each searched at the maximum 500 km radius. Pick countries or use the presets (All Europe / EU only / Near home). "Thorough" mode uses all 61 centers to get more results for common items.
+- **One search, whole of Europe.** 37 countries (the UK is left out) are covered by 20 search centers, each searched at the maximum 500 km radius. Pick countries or use the presets (All Europe / EU only / Near home). "Thorough" mode uses all 61 centers to get more results for common items.
+- **Search syntax.** `+radio +master +pocket` means each word must be in the title, `-case` means it must not be, and `"two words"` is an exact phrase. Commas run several searches at once.
+- **Each search keeps its own results.** A new keyword shows only its own results. Earlier searches stay cached as chips above the list and open in one click. Running a search again refreshes it, and listings that no longer show up get a "gone?" badge and are hidden as probably sold or removed.
 - **Exact title match.** Facebook's search is fuzzy, so "hexacharger" also returns Dodge Chargers. Radar keeps only listings whose title contains your words. It handles spacing and accents, so "hexa charger" matches "HexaCharger".
 - **Map + list.** Every listing appears on a map, with distance from your home town, price converted to €, and listing age.
 - **Message sellers in their language.** Templates come in 24 languages. Pressing Message opens the listing and fills in the message box, and you press Send yourself.
