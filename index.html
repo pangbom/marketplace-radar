@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.min.css">
-<link rel="stylesheet" href="style.css?v=200">
+<link rel="stylesheet" href="style.css?v=202">
 </head>
 <body>
 <header class="top">
@@ -68,8 +68,8 @@
     </details>
     <details data-k="filters">
       <summary>Filters <span class="sum" id="filterSum"></span></summary>
-      <label class="check"><input type="checkbox" id="exact"> Title must contain all words</label>
-      <div class="muted small hint">Sites search loosely (“hexacharger” also finds Dodge Chargers); this removes that. In the search box: +word must be in the title, -word must not, "two words" = exact phrase.</div>
+      <label class="check"><input type="checkbox" id="exact"> Listing must contain all the words</label>
+      <div class="muted small hint">Sites search loosely (“hexacharger” also finds Dodge Chargers); this keeps only listings with your words in the title or description. In the search box: +word must be in the title, -word must not, "two words" = exact phrase.</div>
       <label class="check"><input type="checkbox" id="hideGone"> Hide sold, reserved and removed listings</label>
       <div class="row2"><label>Min € <input id="minEur" type="number" min="0" inputmode="numeric"></label><label>Max € <input id="maxEur" type="number" min="0" inputmode="numeric"></label></div>
       <label class="row small">Listed within <select id="days"><option value="0">any time</option><option value="1">24 hours</option><option value="7">7 days</option><option value="30">30 days</option></select></label>
@@ -136,9 +136,9 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.min.js"></script>
-<script src="grid.js?v=200"></script>
-<script src="templates.js?v=200"></script>
-<script src="sources.js?v=200"></script>
-<script src="app.js?v=200"></script>
+<script src="grid.js?v=202"></script>
+<script src="templates.js?v=202"></script>
+<script src="sources.js?v=202"></script>
+<script src="app.js?v=202"></script>
 </body>
 </html>

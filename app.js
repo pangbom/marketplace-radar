@@ -53,9 +53,11 @@
     return { must, not, opt, searchText: must.concat(opt).map((t) => t.term).join(' '), hasPlus: must.length > 0 };
   }
   function termIn(n, c, t) { const tn = norm(t.term); if (!tn) return true; return t.phrase ? n.includes(tn) : (n.includes(tn) || c.includes(tn.replace(/ /g, ''))); }
-  function titleMatches(title, q, exact = true) {
-    const p = parseQuery(q); const n = norm(title); const c = n.replace(/ /g, '');
-    if (p.not.some((t) => termIn(n, c, t))) return false;
+  // required words may be in the title or the description; excluded words only count in the title
+  function titleMatches(title, q, exact = true, desc = '') {
+    const p = parseQuery(q); const tn = norm(title);
+    if (p.not.some((t) => termIn(tn, tn.replace(/ /g, ''), t))) return false;
+    const n = desc ? tn + ' ' + norm(desc) : tn; const c = n.replace(/ /g, '');
     if (!p.must.every((t) => termIn(n, c, t))) return false;
     if (exact && !p.hasPlus && p.opt.length) {
       const whole = norm(p.opt.map((t) => t.term).join(' ')).replace(/ /g, '');
@@ -308,7 +310,7 @@
     if (r.cc === 'GB' || r.cur === 'GBP') return 'UK';
     if (r.cc && !s.countries.includes(r.cc)) return 'outside your countries';
     if (f.hideGone && (r.gone || r.sold || r.pending)) return 'sold or removed';
-    if (!titleMatches(r.title, s.query, f.exact)) return 'title doesn’t match';
+    if (!titleMatches(r.title, s.query, f.exact, r.desc)) return 'words not in title or description';
     if (f.minEur !== '' && r.eur != null && r.eur < +f.minEur) return 'under min price';
     if (f.maxEur !== '' && r.eur != null && r.eur > +f.maxEur) return 'over max price';
     if (+f.days && r.created && (Date.now() / 1000 - r.created) > +f.days * 86400) return 'too old';

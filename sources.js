@@ -24,7 +24,7 @@
       const g = (n) => { const x = (a.attributes.attribute || []).find((y) => y.name === n); return x ? String(x.values[0] == null ? '' : x.values[0]) : ''; };
       const co = g('COORDINATES').split(',').map(Number);
       const img = a.advertImageList && a.advertImageList.advertImage && a.advertImageList.advertImage[0];
-      return { id: String(a.id), title: g('HEADING') || a.description, priceText: g('PRICE_FOR_DISPLAY') || (g('PRICE') ? '€ ' + g('PRICE') : ''), amount: num(g('PRICE')), cur: 'EUR',
+      return { id: String(a.id), title: g('HEADING') || a.description, desc: g('BODY_DYN'), priceText: g('PRICE_FOR_DISPLAY') || (g('PRICE') ? '€ ' + g('PRICE') : ''), amount: num(g('PRICE')), cur: 'EUR',
         city: g('LOCATION'), state: g('STATE'), lat: co.length === 2 && !isNaN(co[0]) ? co[0] : null, lng: co.length === 2 ? co[1] : null,
         img: img ? (img.mainImageUrl || img.thumbnailImageUrl) : '', url: 'https://www.willhaben.at/iad/' + g('SEO_URL'), created: g('PUBLISHED') ? +g('PUBLISHED') / 1000 : null };
     });
@@ -33,12 +33,14 @@
     const doc = parseHTML(t); const arts = [...doc.querySelectorAll('article[data-adid]')]; if (!arts.length && !/kleinanzeigen/i.test(t)) return null;
     return arts.map((a) => {
       let ld = {}; try { ld = JSON.parse((a.querySelector('script[type="application/ld+json"]') || {}).textContent || '{}'); } catch (e) { /* */ }
-      const link = [...a.querySelectorAll('a[href^="/s-anzeige"]')].find((x) => x.textContent.trim());
+      const links = [...a.querySelectorAll('a[href^="/s-anzeige"]')].filter((x) => x.textContent.trim().length > 2 && !/^\d+$/.test(x.textContent.trim()));
+      const link = a.querySelector('h2 a, h3 a') || links.sort((x, y) => y.textContent.length - x.textContent.length)[0];
+      const descEl = [...a.querySelectorAll('p')].find((p) => p.textContent.trim().length > 30);
       const leaves = [...a.querySelectorAll('p,span,div')].filter((e) => !e.children.length);
       const price = (leaves.find((e) => /€|VB|verschenken/i.test(e.textContent)) || {}).textContent || '';
       const loc = (leaves.find((e) => /^\d{5}\s/.test(e.textContent.trim())) || {}).textContent || '';
       const href = a.getAttribute('data-href') || (link && link.getAttribute('href')) || '';
-      return { id: a.getAttribute('data-adid'), title: (link && link.textContent.trim()) || ld.title || '', priceText: price.trim(), amount: /verschenken/i.test(price) ? 0 : num(price), cur: 'EUR',
+      return { id: a.getAttribute('data-adid'), title: (link && link.textContent.trim()) || ld.title || '', desc: ld.description || (descEl ? descEl.textContent.trim() : ''), priceText: price.trim(), amount: /verschenken/i.test(price) ? 0 : num(price), cur: 'EUR',
         city: loc.trim(), img: ld.contentUrl || ((a.querySelector('img') || {}).src || ''), url: 'https://www.kleinanzeigen.de' + href, created: null };
     }).filter((x) => x.id && x.title);
   }
@@ -48,7 +50,7 @@
     return list.map((x) => x && (x.item || x)).filter((x) => x && x.subject).map((x) => {
       const pv = x.features && x.features['/price'] && x.features['/price'].values && x.features['/price'].values[0];
       const img = x.images && x.images[0] && x.images[0].cdnBaseUrl;
-      return { id: String(x.urn), title: x.subject, priceText: pv ? pv.value : '', amount: pv ? num(pv.key) : null, cur: 'EUR',
+      return { id: String(x.urn), title: x.subject, desc: x.body || '', priceText: pv ? pv.value : '', amount: pv ? num(pv.key) : null, cur: 'EUR',
         city: (x.geo && x.geo.town && x.geo.town.value) || '', state: (x.geo && x.geo.region && x.geo.region.value) || '',
         img: img ? img + '?rule=card-mobile-new-small-1x-auto' : '', url: (x.urls && x.urls.default) || '', created: x.date ? Date.parse(x.date.replace(' ', 'T')) / 1000 : null };
     });
@@ -59,7 +61,7 @@
       const p = x.priceInfo || {}; const pic = (x.pictures && x.pictures[0]) || {};
       let img = pic.mediumUrl || pic.url || (x.imageUrls && x.imageUrls[0]) || ''; if (img.startsWith('//')) img = 'https:' + img;
       const amt = p.priceCents ? p.priceCents / 100 : (p.priceType === 'FREE' ? 0 : null);
-      return { id: String(x.itemId), title: x.title, priceText: amt != null ? '€' + amt : (p.priceType || '').replace(/_/g, ' ').toLowerCase(), amount: amt, cur: 'EUR',
+      return { id: String(x.itemId), title: x.title, desc: x.description || '', priceText: amt != null ? '€' + amt : (p.priceType || '').replace(/_/g, ' ').toLowerCase(), amount: amt, cur: 'EUR',
         city: (x.location && x.location.cityName) || '', lat: x.location && x.location.latitude, lng: x.location && x.location.longitude,
         img, url: s.base + x.vipUrl, created: null };
     });
@@ -67,7 +69,7 @@
   function parseWallapop(t) {
     let j; try { j = JSON.parse(t); } catch (e) { return null; }
     const items = (((j.data || {}).section || {}).payload || {}).items || [];
-    return items.map((x) => ({ id: String(x.id), title: x.title, priceText: x.price ? x.price.amount + ' ' + (x.price.currency === 'EUR' ? '€' : x.price.currency) : '', amount: x.price ? x.price.amount : null, cur: (x.price && x.price.currency) || 'EUR',
+    return items.map((x) => ({ id: String(x.id), title: x.title, desc: x.description || '', priceText: x.price ? x.price.amount + ' ' + (x.price.currency === 'EUR' ? '€' : x.price.currency) : '', amount: x.price ? x.price.amount : null, cur: (x.price && x.price.currency) || 'EUR',
       city: (x.location && x.location.city) || '', lat: x.location && x.location.latitude, lng: x.location && x.location.longitude, cc: x.location && x.location.country_code,
       img: (x.images && x.images[0] && x.images[0].urls && (x.images[0].urls.medium || x.images[0].urls.small)) || '', url: 'https://es.wallapop.com/item/' + x.web_slug,
       created: x.created_at ? x.created_at / 1000 : null, sold: !!(x.reserved && x.reserved.flag) }));
@@ -77,7 +79,7 @@
     return (j.data || []).map((x) => {
       const p = ((x.params || []).find((y) => y.key === 'price') || {}).value || {};
       const ph = x.photos && x.photos[0] && x.photos[0].link;
-      return { id: String(x.id), title: x.title, priceText: p.label || '', amount: p.value != null ? p.value : null, cur: p.currency || null,
+      return { id: String(x.id), title: x.title, desc: String(x.description || '').replace(/<[^>]+>/g, ' '), priceText: p.label || '', amount: p.value != null ? p.value : null, cur: p.currency || null,
         city: (x.location && x.location.city && x.location.city.name) || '', state: (x.location && x.location.region && x.location.region.name) || '',
         lat: x.map && x.map.lat, lng: x.map && x.map.lon, img: ph ? ph.replace('{width}', '400').replace('{height}', '300') : '', url: x.url,
         created: x.created_time ? Date.parse(x.created_time) / 1000 : null };
@@ -108,7 +110,7 @@
   function parseJofogas(t) {
     const j = nextData(t); if (!j) return null;
     const ads = ((((j.props || {}).pageProps || {}).adList || {}).ads) || [];
-    return ads.map((x) => ({ id: String(x.list_id), title: x.subject, priceText: x.price ? x.price.label : '', amount: x.price ? x.price.value : null, cur: 'HUF',
+    return ads.map((x) => ({ id: String(x.list_id), title: x.subject, desc: x.body || '', priceText: x.price ? x.price.label : '', amount: x.price ? x.price.value : null, cur: 'HUF',
       city: x.region ? x.region.label : '', lat: x.latitude, lng: x.longitude,
       img: x.images && x.images[0] && x.images[0].name ? 'https://img.jofogas.hu/620x620aspect/' + x.images[0].name : '', url: x.url,
       created: x.list_time && x.list_time.value ? +x.list_time.value : null }));
@@ -116,7 +118,7 @@
   function parseLeboncoin(t) {
     const j = nextData(t); if (!j) return null;
     const holder = findFirst(j, (x) => Array.isArray(x.ads)); const ads = holder ? holder.ads : [];
-    return ads.map((x) => { const pr = Array.isArray(x.price) ? x.price[0] : x.price; return { id: String(x.list_id), title: x.subject, priceText: pr != null ? pr + ' €' : '', amount: pr != null ? +pr : null, cur: 'EUR',
+    return ads.map((x) => { const pr = Array.isArray(x.price) ? x.price[0] : x.price; return { id: String(x.list_id), title: x.subject, desc: x.body || '', priceText: pr != null ? pr + ' €' : '', amount: pr != null ? +pr : null, cur: 'EUR',
       city: x.location ? x.location.city : '', lat: x.location && x.location.lat, lng: x.location && x.location.lng,
       img: x.images ? (x.images.small_url || x.images.thumb_url || (x.images.urls && x.images.urls[0]) || '') : '', url: x.url,
       created: x.first_publication_date ? Date.parse(x.first_publication_date.replace(' ', 'T') + '+01:00') / 1000 : null }; });
@@ -190,7 +192,7 @@
     let list = null;
     try { list = s.parse(t, ctx); } catch (e) { return Object.assign(info, { error: 'unreadable page (' + e.message + ')', listings: [] }); }
     if (list == null) return Object.assign(info, { error: 'blocked or page changed', listings: [] });
-    info.listings = list.filter((l) => l && l.id && l.title).map((l) => Object.assign({ cc: s.cc }, l, { id: key + ':' + l.id, src: key, srcName: s.name }));
+    info.listings = list.filter((l) => l && l.id && l.title).map((l) => Object.assign({ cc: s.cc }, l, { desc: String(l.desc || '').slice(0, 600), id: key + ':' + l.id, src: key, srcName: s.name }));
     return info;
   }
   window.FRS_SOURCES = { SOURCES, VINTED_TLD, runSource };
