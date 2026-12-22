@@ -153,29 +153,14 @@
   }
 
   // ---------------- planning the Facebook part
-  const coverCache = {};
+  // Facebook only shows pickup listings from the same country as the search area, so each country is searched from inside itself
   function centersFor(countries, mode) {
-    const key = mode + ':' + countries.slice().sort().join(',');
-    if (coverCache[key]) return coverCache[key];
     const set = new Set();
-    if (mode === 'thorough') {
-      GRID.centers.forEach((c) => { if (countries.includes(c.cc)) set.add(c.name); });
-      countries.forEach((cc) => (GRID.countries[cc] || []).forEach((n) => set.add(n)));
-    } else {
-      let need = countries.flatMap((cc) => (GRID.points[cc] || []).map((p) => ({ lat: p[0], lng: p[1], cc })));
-      need = need.filter((p) => GRID.centers.some((c) => haversine(p, c) <= 480));
-      const own = GRID.centers.filter((c) => countries.includes(c.cc));
-      for (const pool of [own, GRID.centers]) {
-        if (pool !== own) need = need.filter((p) => !own.some((c) => c.cc === p.cc));
-        while (need.length) {
-          let best = null, bestScore = -1;
-          for (const c of pool) { const n = need.filter((p) => haversine(p, c) <= 480).length; const sc = n + (countries.includes(c.cc) ? 0.6 : 0); if (n && sc > bestScore) { best = c; bestScore = sc; } }
-          if (!best) break;
-          set.add(best.name); need = need.filter((p) => haversine(p, best) > 480);
-        }
-      }
-    }
-    return (coverCache[key] = [...set].map((n) => CENTERS[n]).filter((c) => c && c.cc !== 'GB'));
+    countries.forEach((cc) => {
+      if (mode === 'thorough') GRID.centers.forEach((c) => { if (c.cc === cc) set.add(c.name); });
+      else (GRID.countries[cc] || []).forEach((n) => set.add(n));
+    });
+    return [...set].map((n) => CENTERS[n]).filter(Boolean);
   }
   function sourcesFor(s) {
     if (!s.sites) return [];
@@ -278,6 +263,7 @@
       const res = getRes(run.sid);
       const pageInfos = [];
       d.chunks.forEach((c) => {
+        if (c.radiusKm != null) run.fbRadius = Math.min(run.fbRadius == null ? 9999 : run.fbRadius, c.radiusKm);
         if (c.page) { pageInfos.push(Object.assign(parsePage(c.page.key, c.page, { vinted: s.vinted }), c.error ? { error: c.error } : {})); return; }
         (c.listings || []).forEach((l, i) => {
           run.seen.add(l.id);
@@ -287,7 +273,7 @@
       putRes(run.sid, res);
       pageInfos.forEach((info) => onSiteResult(run.sid, info, false));
     }
-    if (s.status.fb) s.status.fb.areas = Math.min(run.fbCount, s.status.fb.total);
+    if (s.status.fb) { s.status.fb.areas = Math.min(run.fbCount, s.status.fb.total); if (run.fbRadius != null) s.status.fb.radius = run.fbRadius; }
     if (p.status === 'error' && p.error === 'not_logged_in') { s.status.fb.error = 'not logged in to Facebook in this browser'; run.fbDone = true; }
     if (p.status === 'done' || p.status === 'stopped') { run.fbDone = true; if (p.status === 'done' && s.status.fb) run.ok.add('fb'); }
     saveSearches();
@@ -312,6 +298,7 @@
     putRes(run.sid, res);
     if (s) { s.running = false; s.lastRun = Date.now(); s.count = Object.values(res).filter((r) => visibleIn(s, r)).length; s.newCount = Object.values(res).filter((r) => r.isNew && visibleIn(s, r)).length; saveSearches(); }
     const failed = s ? Object.values(s.status).filter((x) => x.error).map((x) => x.name) : [];
+    if (s && s.status.fb && s.status.fb.radius != null && s.status.fb.radius < 500) failed.push(`Facebook only ${s.status.fb.radius} km — set your Marketplace radius to 500 km`);
     run = null; $('#resumeBtn').classList.add('hidden');
     renderAll(); runGeocode();
     toast(`Done — ${s ? s.count : 0} listings` + (gone ? ` · ${gone} no longer listed` : '') + (failed.length ? ` · couldn't read: ${failed.join(', ')}` : ''), failed.length ? 8000 : 4000);
@@ -378,7 +365,8 @@
     $('#filterSum').textContent = fsum.join(' · ') || 'none';
     const n = centersFor(ss.countries, ss.mode).length;
     const terms = 1 + extraTerms(ss).length;
-    $('#fbInfo').textContent = ss.fb ? `${n} areas of 500 km${terms > 1 ? ' × ' + terms + ' terms' : ''} · about ${Math.max(1, Math.ceil(n * terms * 4 / 60))} min · runs in one small window` : 'off';
+    const noFb = ss.countries.filter((cc) => (GRID.noFacebook || []).includes(cc));
+    $('#fbInfo').textContent = ss.fb ? `${n} areas of 500 km inside the chosen countries${terms > 1 ? ' × ' + terms + ' terms' : ''} · about ${Math.max(1, Math.ceil(n * terms * 4 / 60))} min · runs in one small window` + (noFb.length ? ` · Facebook Marketplace has no locations in ${noFb.join(', ')}` : '') : 'off';
     const srcs = Object.keys(SOURCES).filter((k) => { const x = SOURCES[k]; return x.vinted ? !!ss.vinted : x.needs ? ss.countries.includes(x.needs) : ss.countries.includes(x.cc); });
     $('#siteBoxes').innerHTML = srcs.length ? srcs.map((k) => `<label class="chip ${ss.off.includes(k) ? '' : 'on'}"><input type="checkbox" data-site="${k}" ${ss.off.includes(k) ? '' : 'checked'}>${esc(SOURCES[k].name)}</label>`).join('') : '<span class="muted small">No other sites for these countries.</span>';
     $('#siteBoxes').classList.toggle('dim', !ss.sites);
@@ -399,11 +387,12 @@
     const parts = Object.entries(s.status).map(([k, st]) => {
       const all = Object.values(res).filter((r) => (r.src || 'fb') === k && !r.gone).length;
       const matched = Object.values(res).filter((r) => (r.src || 'fb') === k && visibleIn(s, r)).length;
-      const tip = st.error ? `${st.name}: ${st.error}${st.pageTitle ? ' — the page said: “' + st.pageTitle + '”' : ''}` : `${st.name}: ${all} listings found, ${matched} match`;
+      const radiusLow = k === 'fb' && st.radius != null && st.radius < 500;
+      const tip = radiusLow ? `Facebook searched only ${st.radius} km around each area, because that is the radius in your Facebook Marketplace location setting. Open Facebook Marketplace → Location → Radius → 500 km, then refresh.` : st.error ? `${st.name}: ${st.error}${st.pageTitle ? ' — the page said: “' + st.pageTitle + '”' : ''}` : `${st.name}: ${all} listings found, ${matched} match`;
       const running = k === 'fb' && s.running && st.total ? ` (${st.areas || 0}/${st.total})` : '';
-      const label = `${st.name}${running} ${st.error ? '⚠︎' : matched}`;
+      const label = `${st.name}${running} ${st.error ? '⚠︎' : matched}${radiusLow ? ' · only ' + st.radius + ' km ⚠︎' : ''}`;
       const href = k === 'fb' ? `https://www.facebook.com/marketplace/search/?query=${encodeURIComponent(parseQuery(s.query).searchText)}` : st.url;
-      return `<span class="stat ${st.error ? 'err' : matched ? 'hit' : ''} ${G.source === k ? 'sel' : ''}" data-src="${k}" title="${esc(tip)}">${esc(label)}<a href="${esc(href)}" target="_blank" rel="noopener" title="Open this search on the site">↗</a></span>`;
+      return `<span class="stat ${st.error || radiusLow ? 'err' : matched ? 'hit' : ''} ${G.source === k ? 'sel' : ''}" data-src="${k}" title="${esc(tip)}">${esc(label)}<a href="${esc(href)}" target="_blank" rel="noopener" title="Open this search on the site">↗</a></span>`;
     });
     box.innerHTML = parts.join('') + (G.source !== 'all' ? ' <button class="ghost sm" id="srcAll">all sources</button>' : '');
   }

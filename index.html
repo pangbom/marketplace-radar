@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.min.css">
-<link rel="stylesheet" href="style.css?v=210">
+<link rel="stylesheet" href="style.css?v=220">
 </head>
 <body>
 <header class="top">
@@ -55,6 +55,7 @@
       <summary>Sources <span class="sum" id="srcSum"></span></summary>
       <label class="check"><input type="checkbox" id="fbOn"> Facebook Marketplace</label>
       <div class="muted small hint" id="fbInfo"></div>
+      <div class="muted small hint">Facebook uses the radius from your own Marketplace location setting — keep it at 500 km. Radar warns you if it isn't.</div>
       <label class="row small">Facebook coverage
         <select id="mode"><option value="fast">Fast — fewest areas</option><option value="thorough">Thorough — every area (more for common items)</option></select>
       </label>
@@ -138,9 +139,9 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.min.js"></script>
-<script src="grid.js?v=210"></script>
-<script src="templates.js?v=210"></script>
-<script src="sources.js?v=210"></script>
-<script src="app.js?v=210"></script>
+<script src="grid.js?v=220"></script>
+<script src="templates.js?v=220"></script>
+<script src="sources.js?v=220"></script>
+<script src="app.js?v=220"></script>
 </body>
 </html>

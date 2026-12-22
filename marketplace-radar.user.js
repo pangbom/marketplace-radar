@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Marketplace Radar helper
 // @namespace    https://pangbom.github.io/marketplace-radar/
-// @version      2.1.0
+// @version      2.2.0
 // @description  Lets the Marketplace Radar web app search Facebook Marketplace and 20+ European second-hand sites from your own browser (fetches their public search pages), and pre-fills messages to sellers.
 // @author       pangbom
 // @match        https://www.facebook.com/*
@@ -73,7 +73,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.1.0';
+  const VERSION = '2.2.0';
 
   // ---------- storage shared between the app tab and the Facebook tab ----------
   const G = (typeof GM !== 'undefined' && GM && GM.getValue) ? GM : null;
@@ -327,6 +327,10 @@
     result.listings = [...byId.values()];
     const lab = [...document.querySelectorAll('[role="button"][aria-label]')].map((b) => b.getAttribute('aria-label')).find((t) => /^Location:|Standort:|Posizione:|Lieu|Ubicación|Plats:|Lokalizacja/i.test(t));
     result.resolved = lab || '';
+    // the radius Facebook really used (it comes from your Marketplace location setting, not from the link)
+    for (const sc of document.querySelectorAll('script[type="application/json"]')) {
+      const m = sc.textContent.match(/"filter_radius_km":(\d+)/); if (m) { result.radiusKm = +m[1]; break; }
+    }
     return result;
   }
   async function collectPage(step, idx) {

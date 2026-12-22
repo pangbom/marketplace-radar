@@ -18,9 +18,10 @@ def listing(id, title, price, amount, city):
             "primary_listing_photo": {"image": {"uri": "data:image/gif;base64,R0lGODlhAQABAAAAACw="}, "id": "p"}, "creation_time": int(time.time()) - 86400}
 FB = [listing('1001', 'VIFLY WhoopStor 3 charger', '€20', 20, 'Ljubljana'), listing('1002', 'Samsung charger', '€15', 15, 'Kranj'),
       listing('1003', 'Whoopstor V3 + batteries', '€35', 35, 'Maribor')]
+RADIUS=[500]
 def fb_page(loc):
     payload = {"require": [["x", "h", None, [{"__bbox": {"result": {"data": {"marketplace_search": {"feed_units": {"edges": [{"node": {"listing": l}} for l in FB]}}}}}}]]]}
-    return f'<html><body><div role="button" aria-label="Location: {loc}, Within 500 km"></div><script type="application/json">{json.dumps(payload)}</script></body></html>'
+    return f'<html><body><div role="button" aria-label="Location: {loc}, Within 500 km"></div><script type="application/json">{json.dumps(payload)}</script><script type="application/json">{{"x":{{"filter_radius_km":{RADIUS[0]}}}}}</script></body></html>'
 ITEM = '''<html><body><div role="button" aria-label="Email seller" onclick="document.getElementById('dlg').style.display='block'">Email seller</div>
 <div id="dlg" role="dialog" style="display:none"><textarea id="ta"></textarea></div></body></html>'''
 BOLHA = {"search": {"pageData": {"regularListings": [
@@ -112,6 +113,10 @@ with sync_playwright() as pw:
     page.wait_for_timeout(300)
     back = page.eval_on_selector_all('#list .card .title', 'e=>e.map(x=>x.textContent)')
     print('back to first:', back); assert 'Vifly Whoopstor 3' in back
+    # radius warning
+    RADIUS[0]=40; page.click('#refreshBtn'); wait_done(page)
+    print('radius warning:', page.text_content('#statusLine')); assert 'only 40 km' in page.text_content('#statusLine')
+    RADIUS[0]=500
     # sold/removed: drop 1003 from Facebook and refresh the first search
     FB[:] = [l for l in FB if l['id'] != '1003']
     page.click('#refreshBtn')
