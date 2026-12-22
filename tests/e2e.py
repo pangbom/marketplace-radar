@@ -41,8 +41,9 @@ def fb_route(route):
     if m: return route.fulfill(status=200, content_type='text/html', body=fb_page(m.group(1)))
     if p.startswith('/marketplace/item/'): return route.fulfill(status=200, content_type='text/html', body=ITEM)
     return route.fulfill(status=200, content_type='text/html', body='<html><body>FB</body></html>')
-VINTED = '''<html><body><div data-testid="grid-item"><a href="/items/555-vifly-whoopstor-3-charger">x</a><span>Vifly WhoopStor 3 charger, brand: Vifly, condition: Good, 22 €</span>
-<p data-testid="product-item-id-555--description-title">Vifly</p><span data-testid="product-item-id-555--price-text">€22.00</span></div></body></html>'''
+VINTED = '''<html><body><div class="grid"><div class="item"><a href="/items/555-vifly-whoopstor-3-charger?referrer=catalog"><img src="x.jpg"></a><span>Vifly WhoopStor 3 charger</span>
+<p data-testid="catalog-item-block--description-title">Vifly</p><span data-testid="catalog-item-block--price-text">€22.00</span></div>
+<div class="item"><a href="/items/556-other-thing"><img src="y.jpg"></a><span>Other thing</span><span data-testid="catalog-item-block--price-text">€5.00</span></div></div></body></html>'''
 def vinted_route(route): route.fulfill(status=200, content_type='text/html', body=VINTED)
 def cdn_route(route):
     m = {'leaflet.min.js': NM + '/leaflet/dist/leaflet.js', 'leaflet.min.css': NM + '/leaflet/dist/leaflet.css', 'leaflet.markercluster.min.js': NM + '/leaflet.markercluster/dist/leaflet.markercluster.js',

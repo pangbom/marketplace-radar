@@ -124,21 +124,28 @@
       created: x.first_publication_date ? Date.parse(x.first_publication_date.replace(' ', 'T') + '+01:00') / 1000 : null }; });
   }
   function parseVinted(t, s) {
+    // one item = the block around its /items/<id>- link; title from the item's summary text (or the URL slug), price from the price element
     const doc = parseHTML(t);
-    const titles = [...doc.querySelectorAll('[data-testid$="--description-title"]')];
-    if (!titles.length && /session-refresh|captcha/i.test(t)) return null;
-    return titles.map((el) => {
-      const id = (el.getAttribute('data-testid').match(/product-item-id-(\d+)/) || [])[1];
-      const box = el.closest('[data-testid*="grid-item"]') || el.parentElement.parentElement;
-      const price = ((doc.querySelector(`[data-testid="product-item-id-${id}--price-text"]`) || {}).textContent || '').trim();
-      const link = box && box.querySelector('a[href*="/items/"]'); const img = box && box.querySelector('img');
-      let href = link ? link.getAttribute('href') : '/items/' + id; if (!href.startsWith('http')) href = s.base + href;
-      const summary = box ? [...box.querySelectorAll('span')].map((x) => x.textContent.trim()).find((x) => /, [^,]{2,25}: /.test(x)) : null;
-      const slug = (href.match(/\/items\/\d+-([^/?#]+)/) || [])[1];
-      const title = (summary && summary.match(/^(.*?), [^,]{2,25}: /)[1]) || (slug ? decodeURIComponent(slug).replace(/-/g, ' ') : el.textContent.trim());
-      return { id, title, priceText: price, amount: num(price), cur: /£/.test(price) ? 'GBP' : (/zł/.test(price) ? 'PLN' : (/Kč/.test(price) ? 'CZK' : (/Ft/.test(price) ? 'HUF' : (/lei/.test(price) ? 'RON' : (/kr/.test(price) ? ({ SE: 'SEK', DK: 'DKK' })[s.cc] : 'EUR'))))),
-        city: '', img: img ? (img.getAttribute('src') || '') : '', url: href.split('?')[0], created: null };
-    }).filter((x) => x.id);
+    const links = [...doc.querySelectorAll('a[href*="/items/"]')].filter((a) => /\/items\/\d+-/.test(a.getAttribute('href')));
+    if (!links.length && /session-refresh|captcha/i.test(t)) return null;
+    const seen = new Set(); const out = [];
+    links.forEach((a) => {
+      const href = a.getAttribute('href'); const id = href.match(/\/items\/(\d+)-/)[1];
+      if (seen.has(id)) return; seen.add(id);
+      let box = a;
+      while (box.parentElement && [...box.parentElement.querySelectorAll('a[href*="/items/"]')].every((x) => x.getAttribute('href').includes(id))) box = box.parentElement;
+      const spans = [...box.querySelectorAll('span')].map((x) => x.textContent.trim()).filter((x) => x.length > 3 && !/^[€£$\d]/.test(x));
+      let title = spans.sort((x, y) => y.length - x.length)[0] || '';
+      title = title.replace(/, [^,]{2,25}: .*$/, '').trim();
+      if (!title) { const slug = (href.match(/\/items\/\d+-([^/?#]+)/) || [])[1]; title = slug ? decodeURIComponent(slug).replace(/-/g, ' ') : ''; }
+      const priceEl = box.querySelector('[data-testid$="price-text"]');
+      const price = priceEl ? priceEl.textContent.trim() : (([...box.querySelectorAll('*')].find((e) => !e.children.length && /^[€£]\s?\d|^\d[\d.,\s]*\s?(€|zł|Kč|Ft|lei|kr)/.test(e.textContent.trim())) || {}).textContent || '').trim();
+      const img = box.querySelector('img');
+      const full = href.startsWith('http') ? href : s.base + href;
+      out.push({ id, title, priceText: price, amount: num(price), cur: /£/.test(price) ? 'GBP' : (/zł/.test(price) ? 'PLN' : (/Kč/.test(price) ? 'CZK' : (/Ft/.test(price) ? 'HUF' : (/lei/.test(price) ? 'RON' : (/kr/.test(price) ? 'SEK' : 'EUR'))))),
+        city: '', img: img ? (img.getAttribute('src') || '') : '', url: full.split('?')[0], created: null });
+    });
+    return out.filter((x) => x.title);
   }
   function parseEbay(t) {
     const doc = parseHTML(t);
