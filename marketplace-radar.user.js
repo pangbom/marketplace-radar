@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Marketplace Radar helper
 // @namespace    https://pangbom.github.io/marketplace-radar/
-// @version      2.2.0
+// @version      2.3.0
 // @description  Lets the Marketplace Radar web app search Facebook Marketplace and 20+ European second-hand sites from your own browser (fetches their public search pages), and pre-fills messages to sellers.
 // @author       pangbom
 // @match        https://www.facebook.com/*
@@ -9,6 +9,7 @@
 // @match        https://www.leboncoin.fr/*
 // @include      https://www.vinted.*/*
 // @match        https://pangbom.github.io/marketplace-radar/*
+// @match        https://fynd.johannes-bergfors.workers.dev/*
 // @match        http://localhost/*
 // @match        http://127.0.0.1/*
 // @grant        GM.getValue
@@ -73,7 +74,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.2.0';
+  const VERSION = '2.3.0';
 
   // ---------- storage shared between the app tab and the Facebook tab ----------
   const G = (typeof GM !== 'undefined' && GM && GM.getValue) ? GM : null;
@@ -460,7 +461,7 @@
     if (/^\/marketplace/.test(location.pathname)) launcherButton();
   }
 
-  const isApp = /^(pangbom\.github\.io|localhost|127\.0\.0\.1)$/.test(host);
+  const isApp = /^(pangbom\.github\.io|fynd\.johannes-bergfors\.workers\.dev|localhost|127\.0\.0\.1)$/.test(host);
   if (isApp) initBridge();
   else initWorkerPage().then((w) => { if (w === false && isFB) initFacebook(); });
 })();
