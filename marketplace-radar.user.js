@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Marketplace Radar helper
 // @namespace    https://pangbom.github.io/marketplace-radar/
-// @version      2.4.0
+// @version      2.5.0
 // @description  Lets the Marketplace Radar web app search Facebook Marketplace and 20+ European second-hand sites from your own browser (fetches their public search pages), and pre-fills messages to sellers.
 // @author       pangbom
 // @match        https://www.facebook.com/*
@@ -74,7 +74,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.4.0';
+  const VERSION = '2.5.0';
 
   // ---------- storage shared between the app tab and the Facebook tab ----------
   const G = (typeof GM !== 'undefined' && GM && GM.getValue) ? GM : null;
@@ -220,7 +220,7 @@
         if (prog && (prog.status === 'done' || prog.status === 'error' || prog.status === 'stopped') && sentChunks.size >= prog.done) {
           // clean up storage
           for (let i = 0; i < total; i++) await store.del('res:' + id + ':' + i);
-          await store.del('prog:' + id); await store.del('stop:' + id); await store.del('sell:' + id);
+          await store.del('prog:' + id); await store.del('stop:' + id);
           active = null; break;
         }
         await sleep(900);
@@ -334,39 +334,22 @@
     }
     return result;
   }
-  // Vinted's own page data: price with fee and the seller's number for each ad
+  // Vinted's own page data: the price with fee for each ad
   function vintedItems() {
     const h = [...document.querySelectorAll('script')].map((x) => x.textContent).filter((x) => x.includes('productItem')).join('').replace(/\\"/g, '"');
     return h.split('"productItem":{').slice(1).map((c) => {
       const g = (x) => (c.match(x) || [])[1];
-      return { id: g(/^"id":(\d+)/), u: g(/"user":\{"id":(\d+)/), t: g(/"title":"(.*?)","/), p: +g(/"price":\{"amount":"([\d.]+)/), tot: +g(/"totalItemPrice":\{"amount":"([\d.]+)/), biz: /"isBusiness":true/.test(c.slice(0, 3000)) };
-    }).filter((x) => x.id && x.u);
+      return { id: g(/^"id":(\d+)/), t: g(/"title":"(.*?)","/), p: +g(/"price":\{"amount":"([\d.]+)/), tot: +g(/"totalItemPrice":\{"amount":"([\d.]+)/) };
+    }).filter((x) => x.id);
   }
-  // Beta: read the public bundle discount of a few sellers, slowly. Stops as soon as Vinted asks to slow down.
-  async function collectSellers(step, idx, jobId) {
-    const plain = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\u0142/g, 'l');
-    const items = await jget('sell:' + jobId, []), skip = new Set(step.skip || []), todo = [], sellers = []; let limited = false;
-    for (const x of items) { const t = plain(x.t); if (!x.biz && !skip.has(x.u) && !todo.includes(x.u) && (step.words || []).some((q) => q.every((w) => t.includes(w)))) todo.push(x.u); }
-    for (const u of todo.slice(0, Math.min(step.max || 15, 20))) {
-      try {
-        const r = await fetch(location.origin + '/api/v2/users/' + u, { headers: { accept: 'application/json' } });
-        if (r.status === 403 || r.status === 429) { limited = true; break; }
-        if (r.ok) { const j = (await r.json()).user || {}, b = j.bundle_discount;
-          sellers.push({ id: u, login: j.login, cc: j.country_code, n: j.item_count, rep: j.feedback_reputation, fc: j.feedback_count, d: b && b.enabled ? (b.discounts || []).map((x) => [x.minimal_item_count, Math.round(x.fraction * 100)]) : [] }); }
-      } catch (e) { break; }
-      await sleep(1600 + Math.random() * 1000);
-    }
-    await store.del('sell:' + jobId);
-    return { step: idx, name: step.name, q: step.q, listings: [], sellers, limited, left: Math.max(0, todo.length - sellers.length), error: null };
-  }
-  async function collectPage(step, idx, jobId) {
+  async function collectPage(step, idx) {
     // wait until the site has rendered its results, then hand the page back to the app to read
     const ready = () => step.capture === 'next' ? document.getElementById('__NEXT_DATA__')
       : step.capture === 'vinted' ? (document.querySelector('[data-testid$="--description-title"]') || /no results|ni rezultatov|keine ergebnisse|aucun résultat/i.test(document.body.innerText)) : true;
     const t0 = Date.now(); while (Date.now() - t0 < 15000 && !ready()) await sleep(400);
     await sleep(800);
     let items = [];
-    if (step.capture === 'vinted') { try { items = vintedItems(); } catch (e) { /* the page still works without */ } if (jobId && items.length) await jset('sell:' + jobId, (await jget('sell:' + jobId, [])).concat(items)); }
+    if (step.capture === 'vinted') { try { items = vintedItems(); } catch (e) { /* the page still works without */ } }
     let html;
     if (step.capture === 'next') { const el = document.getElementById('__NEXT_DATA__'); html = el ? '<script id="__NEXT_DATA__" type="application/json">' + el.textContent + '</script>' : ''; }
     else { const b = document.body.cloneNode(true); b.querySelectorAll('script,style,svg,noscript,iframe,link').forEach((x) => x.remove()); html = '<html><body>' + b.innerHTML + '</body></html>'; }
@@ -382,7 +365,7 @@
     banner(`<b>Marketplace Radar</b>&nbsp; “${escapeHtml(step.q)}” · ${escapeHtml(step.name)} &nbsp;(${idx + 1}/${total}) <button id="frs-stop" style="margin-left:8px;background:#ef4444;color:#fff;border:0;border-radius:6px;padding:4px 10px;cursor:pointer">Stop</button>`);
     const sb = document.getElementById('frs-stop'); if (sb) sb.onclick = async () => { await jset('stop:' + jobId, true); };
     await jset('prog:' + jobId, { status: 'running', done: idx, total, current: step.name, q: step.q, t: Date.now() });
-    const result = step.type === 'sellers' ? await collectSellers(step, idx, jobId) : step.type === 'page' ? await collectPage(step, idx, jobId) : await collectFb(step, idx, job);
+    const result = step.type === 'page' ? await collectPage(step, idx) : await collectFb(step, idx, job);
     await jset('res:' + jobId + ':' + idx, result);
     if (result.error === 'not_logged_in') {
       await jset('prog:' + jobId, { status: 'error', error: 'not_logged_in', done: idx + 1, total, t: Date.now() });
